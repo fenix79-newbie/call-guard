@@ -1,0 +1,398 @@
+package com.callguard.data
+
+import android.content.Context
+import android.content.SharedPreferences
+import com.callguard.domain.AppLanguage
+import com.callguard.domain.BlockMode
+import com.callguard.domain.BlocklistCsv
+import com.callguard.domain.BlocklistEntry
+import com.callguard.domain.BlocklistStore
+import com.callguard.domain.DecisionAction
+import com.callguard.domain.DecisionReason
+import com.callguard.domain.GithubConfig
+import com.callguard.domain.HistoryEntry
+import com.callguard.domain.HistorySink
+import com.callguard.domain.JsonMini
+import com.callguard.domain.PenipuPhoneReport
+import com.callguard.domain.RecentCallLog
+import com.callguard.domain.RuleSnapshot
+import com.callguard.domain.ScreeningSettings
+import com.callguard.domain.SyncOutcome
+import java.io.File
+
+class SettingsStore(private val prefs: SharedPreferences) {
+    fun current(): ScreeningSettings = ScreeningSettings(
+        screeningEnabled = prefs.getBoolean(KEY_SCREENING, true),
+        contactsWhitelistEnabled = prefs.getBoolean(KEY_CONTACTS, true),
+        readContactsGranted = false,
+        repeatedCallBypassEnabled = prefs.getBoolean(KEY_REPEATED, true),
+        blockHiddenNumbers = prefs.getBoolean(KEY_HIDDEN, false),
+        blockNonMalaysiaInternational = prefs.getBoolean(KEY_INTL, false),
+        penipuEnabled = prefs.getBoolean(KEY_PENIPU, false),
+        penipuThreshold = prefs.getInt(KEY_THRESHOLD, 40).coerceIn(0, 100),
+        blockMode = blockMode(),
+        postCallPromptEnabled = prefs.getBoolean(KEY_PROMPT, true),
+    )
+
+    fun blockMode(): BlockMode = when (prefs.getString(KEY_MODE, null)) {
+        BlockMode.SILENCE_ONLY.name -> BlockMode.SILENCE_ONLY
+        else -> BlockMode.REJECT_AND_SILENCE
+    }
+
+    fun setScreeningEnabled(value: Boolean) = prefs.edit().putBoolean(KEY_SCREENING, value).apply()
+    fun setContactsWhitelist(value: Boolean) = prefs.edit().putBoolean(KEY_CONTACTS, value).apply()
+    fun setRepeatedBypass(value: Boolean) = prefs.edit().putBoolean(KEY_REPEATED, value).apply()
+    fun setBlockHidden(value: Boolean) = prefs.edit().putBoolean(KEY_HIDDEN, value).apply()
+    fun setBlockInternational(value: Boolean) = prefs.edit().putBoolean(KEY_INTL, value).apply()
+    fun setPenipuEnabled(value: Boolean) = prefs.edit().putBoolean(KEY_PENIPU, value).apply()
+    fun setThreshold(value: Int) = prefs.edit().putInt(KEY_THRESHOLD, value.coerceIn(0, 100)).apply()
+    fun setBlockMode(mode: BlockMode) = prefs.edit().putString(KEY_MODE, mode.name).apply()
+    fun setPostCallPrompt(value: Boolean) = prefs.edit().putBoolean(KEY_PROMPT, value).apply()
+
+    fun penipuTtlMillis(): Long = prefs.getInt(KEY_TTL_HOURS, 24).coerceIn(1, 24 * 30).toLong() * 60L * 60L * 1000L
+
+    fun language(): AppLanguage = AppLanguage.fromStorage(prefs.getString(KEY_LANG, null))
+
+    fun setLanguage(language: AppLanguage) = prefs.edit().putString(KEY_LANG, language.storageValue()).apply()
+
+    fun ensureLanguageDefault(): AppLanguage {
+        if (!prefs.contains(KEY_LANG)) {
+            prefs.edit().putString(KEY_LANG, AppLanguage.ZH.storageValue()).apply()
+            return AppLanguage.ZH
+        }
+        return language()
+    }
+
+    fun prefixes(): List<String> = jsonStringList(prefs.getString(KEY_PREFIXES, null))
+
+    fun regexes(): List<String> = jsonStringList(prefs.getString(KEY_REGEXES, null))
+
+    fun setPrefixes(values: List<String>) = prefs.edit().putString(KEY_PREFIXES, JsonMini.encode(values)).apply()
+
+    fun setRegexes(values: List<String>) = prefs.edit().putString(KEY_REGEXES, JsonMini.encode(values)).apply()
+
+    fun githubConfig(token: String): GithubConfig = GithubConfig(
+        owner = prefs.getString(KEY_OWNER, null)?.ifBlank { null } ?: "fenix79-newbie",
+        repo = prefs.getString(KEY_REPO, null)?.ifBlank { null } ?: "call-guard",
+        branch = prefs.getString(KEY_BRANCH, null)?.ifBlank { null } ?: "main",
+        path = prefs.getString(KEY_PATH, null)?.ifBlank { null } ?: "rules/my-blocklist.csv",
+        token = token,
+    )
+
+    fun saveGithub(owner: String, repo: String, branch: String, path: String) {
+        prefs.edit()
+            .putString(KEY_OWNER, owner.trim())
+            .putString(KEY_REPO, repo.trim())
+            .putString(KEY_BRANCH, branch.trim())
+            .putString(KEY_PATH, path.trim())
+            .apply()
+    }
+
+    fun recordSync(outcome: SyncOutcome) {
+        val code = when (outcome) {
+            SyncOutcome.SkippedUnchanged -> "skipped"
+            is SyncOutcome.NotConfigured -> "config:${outcome.missing}"
+            is SyncOutcome.Uploaded -> "uploaded:${outcome.count}"
+            is SyncOutcome.Pulled -> "pulled:${outcome.count}"
+            is SyncOutcome.Failed -> "failed:${outcome.code}"
+        }
+        prefs.edit()
+            .putString(KEY_SYNC_STATUS, code)
+            .putLong(KEY_SYNC_AT, System.currentTimeMillis())
+            .apply()
+    }
+
+    fun lastSyncStatus(): String? = prefs.getString(KEY_SYNC_STATUS, null)
+    fun lastSyncAt(): Long = prefs.getLong(KEY_SYNC_AT, 0L)
+
+    private fun jsonStringList(raw: String?): List<String> {
+        if (raw.isNullOrBlank()) return emptyList()
+        val parsed = JsonMini.parse(raw) as? List<*> ?: return emptyList()
+        return parsed.mapNotNull { it as? String }.filter { it.isNotBlank() }
+    }
+
+    companion object {
+        const val KEY_HASH = "blocklist_synced_hash"
+        private const val KEY_SCREENING = "screening_enabled"
+        private const val KEY_CONTACTS = "contacts_whitelist"
+        private const val KEY_REPEATED = "repeated_bypass"
+        private const val KEY_HIDDEN = "block_hidden"
+        private const val KEY_INTL = "block_international"
+        private const val KEY_PENIPU = "penipu_enabled"
+        private const val KEY_THRESHOLD = "penipu_threshold"
+        private const val KEY_TTL_HOURS = "penipu_ttl_hours"
+        private const val KEY_MODE = "block_mode"
+        private const val KEY_PROMPT = "post_call_prompt"
+        private const val KEY_LANG = "language"
+        private const val KEY_PREFIXES = "prefixes"
+        private const val KEY_REGEXES = "regexes"
+        private const val KEY_OWNER = "github_owner"
+        private const val KEY_REPO = "github_repo"
+        private const val KEY_BRANCH = "github_branch"
+        private const val KEY_PATH = "github_path"
+        private const val KEY_SYNC_STATUS = "sync_status"
+        private const val KEY_SYNC_AT = "sync_at"
+    }
+}
+
+class FileBlocklistStore(
+    private val file: File,
+    private val prefs: SharedPreferences,
+) : BlocklistStore {
+    private val lock = Any()
+
+    override fun snapshot(): List<BlocklistEntry> = synchronized(lock) { read() }
+
+    override fun lastSyncedHash(): String? = synchronized(lock) {
+        prefs.getString(SettingsStore.KEY_HASH, null)
+    }
+
+    override fun upsert(entry: BlocklistEntry) = synchronized(lock) {
+        val next = read().filterNot { it.number == entry.number } + entry
+        write(next)
+    }
+
+    override fun remove(number: String) = synchronized(lock) {
+        write(read().filterNot { it.number == number })
+    }
+
+    override fun replace(entries: List<BlocklistEntry>, lastSyncedHash: String?) = synchronized(lock) {
+        write(entries)
+        prefs.edit().apply {
+            if (lastSyncedHash == null) remove(SettingsStore.KEY_HASH) else putString(SettingsStore.KEY_HASH, lastSyncedHash)
+        }.apply()
+    }
+
+    private fun read(): List<BlocklistEntry> {
+        if (!file.exists()) return emptyList()
+        return BlocklistCsv.parse(file.readText())
+    }
+
+    private fun write(entries: List<BlocklistEntry>) {
+        file.parentFile?.mkdirs()
+        val tmp = File(file.parentFile, file.name + ".tmp")
+        tmp.writeText(BlocklistCsv.render(entries))
+        if (!tmp.renameTo(file)) {
+            file.writeText(tmp.readText())
+            tmp.delete()
+        }
+    }
+}
+
+class FileRecentCalls(private val file: File) : RecentCallLog {
+    private val lock = Any()
+
+    override fun lastSeen(number: String): Long? = synchronized(lock) {
+        read()[number]
+    }
+
+    override fun record(number: String, atMillis: Long) = synchronized(lock) {
+        val map = read().toMutableMap()
+        map[number] = atMillis
+        val cutoff = atMillis - DAY_MS
+        val kept = map.filterValues { it >= cutoff }
+        write(kept)
+    }
+
+    private fun read(): Map<String, Long> {
+        if (!file.exists()) return emptyMap()
+        val parsed = JsonMini.parseObject(file.readText()) ?: return emptyMap()
+        return parsed.mapNotNull { (key, value) ->
+            val time = (value as? Number)?.toLong() ?: return@mapNotNull null
+            key to time
+        }.toMap()
+    }
+
+    private fun write(map: Map<String, Long>) {
+        file.parentFile?.mkdirs()
+        file.writeText(JsonMini.encode(map))
+    }
+
+    private companion object {
+        const val DAY_MS = 24L * 60L * 60L * 1000L
+    }
+}
+
+class FileHistory(private val file: File) : HistorySink {
+    private val lock = Any()
+
+    override fun record(entry: HistoryEntry) = synchronized(lock) {
+        val next = (read() + entry).takeLast(MAX)
+        write(next)
+    }
+
+    fun list(): List<HistoryEntry> = synchronized(lock) { read().asReversed() }
+
+    private fun read(): List<HistoryEntry> {
+        if (!file.exists()) return emptyList()
+        val parsed = JsonMini.parse(file.readText()) as? List<*> ?: return emptyList()
+        return parsed.mapNotNull { item ->
+            val map = item as? Map<*, *> ?: return@mapNotNull null
+            @Suppress("UNCHECKED_CAST")
+            val obj = map as Map<String, Any?>
+            val action = runCatching { DecisionAction.valueOf(JsonMini.str(obj, "action").orEmpty()) }.getOrNull()
+                ?: return@mapNotNull null
+            val reason = runCatching { DecisionReason.valueOf(JsonMini.str(obj, "reason").orEmpty()) }.getOrNull()
+                ?: return@mapNotNull null
+            HistoryEntry(
+                number = JsonMini.str(obj, "number"),
+                action = action,
+                reason = reason,
+                atMillis = JsonMini.long(obj, "at") ?: return@mapNotNull null,
+                penipuScore = JsonMini.int(obj, "score"),
+            )
+        }
+    }
+
+    private fun write(entries: List<HistoryEntry>) {
+        file.parentFile?.mkdirs()
+        val encoded = entries.map { entry ->
+            mapOf(
+                "number" to entry.number,
+                "action" to entry.action.name,
+                "reason" to entry.reason.name,
+                "at" to entry.atMillis,
+                "score" to entry.penipuScore,
+            )
+        }
+        file.writeText(JsonMini.encode(encoded))
+    }
+
+    private companion object {
+        const val MAX = 200
+    }
+}
+
+class PenipuCacheStore(private val file: File) {
+    private val lock = Any()
+
+    fun get(number: String, nowMillis: Long, ttlMillis: Long): PenipuPhoneReport? = synchronized(lock) {
+        val entry = read()[number] ?: return@synchronized null
+        if (nowMillis - entry.fetchedAt > ttlMillis) {
+            val next = read().toMutableMap()
+            next.remove(number)
+            write(next)
+            return@synchronized null
+        }
+        entry.report
+    }
+
+    fun put(number: String, report: PenipuPhoneReport, nowMillis: Long) = synchronized(lock) {
+        val next = read().toMutableMap()
+        next[number] = Cached(report, nowMillis)
+        write(next)
+    }
+
+    private data class Cached(val report: PenipuPhoneReport, val fetchedAt: Long)
+
+    private fun read(): Map<String, Cached> {
+        if (!file.exists()) return emptyMap()
+        val parsed = JsonMini.parse(file.readText()) as? List<*> ?: return emptyMap()
+        val out = linkedMapOf<String, Cached>()
+        for (item in parsed) {
+            val map = item as? Map<*, *> ?: continue
+            @Suppress("UNCHECKED_CAST")
+            val obj = map as Map<String, Any?>
+            val number = JsonMini.str(obj, "number") ?: continue
+            val fetched = JsonMini.long(obj, "fetchedAt") ?: continue
+            out[number] = Cached(
+                PenipuPhoneReport(
+                    phone = JsonMini.str(obj, "phone"),
+                    spam = JsonMini.bool(obj, "spam"),
+                    fraud = JsonMini.bool(obj, "fraud"),
+                    score = JsonMini.int(obj, "score"),
+                    level = JsonMini.str(obj, "level"),
+                ),
+                fetched,
+            )
+        }
+        return out
+    }
+
+    private fun write(map: Map<String, Cached>) {
+        file.parentFile?.mkdirs()
+        val encoded = map.map { (number, cached) ->
+            mapOf(
+                "number" to number,
+                "fetchedAt" to cached.fetchedAt,
+                "phone" to cached.report.phone,
+                "spam" to cached.report.spam,
+                "fraud" to cached.report.fraud,
+                "score" to cached.report.score,
+                "level" to cached.report.level,
+            )
+        }
+        file.writeText(JsonMini.encode(encoded))
+    }
+}
+
+data class Subscription(val url: String, val enabled: Boolean)
+
+class RemoteRuleStore(private val context: Context) {
+    private val subFile = File(context.filesDir, "subscriptions.json")
+    private val compiledFile = File(context.filesDir, "remote-rules.json")
+    private val lock = Any()
+
+    fun subscriptions(): List<Subscription> = synchronized(lock) { readSubs() }
+
+    fun saveSubscriptions(items: List<Subscription>) = synchronized(lock) {
+        subFile.parentFile?.mkdirs()
+        val encoded = items.map { mapOf("url" to it.url, "enabled" to it.enabled) }
+        subFile.writeText(JsonMini.encode(encoded))
+    }
+
+    fun saveCompiled(snapshot: RuleSnapshot) = synchronized(lock) {
+        compiledFile.parentFile?.mkdirs()
+        compiledFile.writeText(
+            JsonMini.encode(
+                mapOf(
+                    "numbers" to snapshot.remoteNumbers.sorted(),
+                    "prefixes" to snapshot.remotePrefixes,
+                    "regexes" to snapshot.remoteRegexes,
+                ),
+            ),
+        )
+    }
+
+    fun compiled(): RuleSnapshot = synchronized(lock) {
+        if (!compiledFile.exists()) return@synchronized RuleSnapshot()
+        val obj = JsonMini.parseObject(compiledFile.readText()) ?: return@synchronized RuleSnapshot()
+        RuleSnapshot(
+            remoteNumbers = (JsonMini.array(obj, "numbers").orEmpty().mapNotNull { it as? String }).toSet(),
+            remotePrefixes = JsonMini.array(obj, "prefixes").orEmpty().mapNotNull { it as? String },
+            remoteRegexes = JsonMini.array(obj, "regexes").orEmpty().mapNotNull { it as? String },
+        )
+    }
+
+    private fun readSubs(): List<Subscription> {
+        if (!subFile.exists()) return emptyList()
+        val parsed = JsonMini.parse(subFile.readText()) as? List<*> ?: return emptyList()
+        return parsed.mapNotNull { item ->
+            val map = item as? Map<*, *> ?: return@mapNotNull null
+            @Suppress("UNCHECKED_CAST")
+            val obj = map as Map<String, Any?>
+            val url = JsonMini.str(obj, "url") ?: return@mapNotNull null
+            Subscription(url, JsonMini.bool(obj, "enabled"))
+        }
+    }
+}
+
+class PendingPromptStore(private val prefs: SharedPreferences) {
+    fun set(number: String, atMillis: Long) {
+        prefs.edit().putString(KEY, "$atMillis\n$number").apply()
+    }
+
+    fun consumeIfFresh(nowMillis: Long, maxAgeMillis: Long): String? {
+        val raw = prefs.getString(KEY, null) ?: return null
+        prefs.edit().remove(KEY).apply()
+        val split = raw.split('\n', limit = 2)
+        if (split.size != 2) return null
+        val at = split[0].toLongOrNull() ?: return null
+        if (nowMillis - at > maxAgeMillis || nowMillis < at) return null
+        return split[1].takeIf { it.startsWith("+") }
+    }
+
+    private companion object {
+        const val KEY = "pending_prompt"
+    }
+}

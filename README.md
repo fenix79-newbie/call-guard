@@ -1,2 +1,150 @@
-# call-guard
-Lightweight personal Android spam call blocker for Malaysia with rule subscriptions and weekly GitHub rule sync
+# CallGuard
+
+CallGuard (`my.fenix.callguard`) is a personal Android spam-call screen for Malaysia. It runs on the phone, keeps the blocklist on the device, and can publish that list to a private GitHub file once a week. Version 0.1.0 targets Android 10 and newer (`minSdk 29`) so it can hold `ROLE_CALL_SCREENING`.
+
+The app does not ship a cloud account, analytics, or a shared blocklist. Remote lists are whatever HTTPS URLs you subscribe to. PenipuMY is optional and only runs when you paste your own API key.
+
+## Architecture
+
+```
+incoming call
+    │
+    ▼
+CallGuardScreeningService          CallScreeningService
+    │
+    ▼
+ScreeningPipeline                  priority rules, history, auto-block
+    │
+    ├── personal blocklist         filesDir/blocklist.csv
+    ├── prefix / regex rules       preferences
+    ├── subscribed lists           WorkManager, once a day
+    └── PenipuMY                   2.5s timeout, on-device cache
+            │
+            ▼
+     if fraud, spam, or score >= threshold
+            add to the personal blocklist and mark it dirty
+
+call ends (ringing/off-hook → idle, not a contact, not blocked)
+    └── high-priority notification + bottom sheet
+            拉黑 · 推销/骚扰 · 拉黑 · 诈骗 · 忽略
+
+every 7 days, on a network
+    └── GithubSyncCoordinator
+            skip when the canonical CSV hash is unchanged
+            otherwise GET rules/my-blocklist.csv, merge, PUT
+```
+
+Decision order inside `ScreeningEngine`:
+
+1. Screening switch off → allow.
+2. Saved contact, when the contacts allow-list is on and `READ_CONTACTS` is granted → allow.
+3. Same normalized number called within the last 3 minutes, when repeated-call bypass is on → allow.
+4. Exact match on the personal blocklist → block.
+5. Hidden-number toggle, non-Malaysia international toggle, your prefix rules, your regex rules → block.
+6. Subscribed remote numbers, prefixes, and regexes → block.
+7. PenipuMY, only if it is enabled and a key is saved. The lookup is not started when an earlier rule already decided.
+
+Block modes:
+
+- **Reject and silence** — `disallow`, `reject`, and `silence`.
+- **Silence only** — silence the ringer and leave the call answerable.
+
+Every decision is appended to a local history of the last 200 calls. Phone numbers are not written to logcat. The GitHub token and the PenipuMY key are not written to logcat either.
+
+Numbers are normalized before they are stored or compared. `012-345 6789`, `60123456789`, `+60 12 345 6789`, and `+600123456789` are the same value: `+60123456789`. A leading `0` is the Malaysian trunk prefix (mobiles `01x`, landlines `03`, `04`, `05`, `06`, `07`, `082`–`089`, `09`). `00` is treated as an international dial prefix. Hidden, private, restricted, and unknown presentations stay hidden and are never sent to PenipuMY.
+
+## Permissions
+
+| Permission / role | Why |
+| --- | --- |
+| `ROLE_CALL_SCREENING` | Required to screen calls. Requested from the home tab. |
+| `READ_CONTACTS` | Optional. Used only to allow saved contacts. Without it, contacts are not treated as allowed. |
+| `READ_PHONE_STATE` | Detects ringing/off-hook → idle so the after-call prompt can run. Screening itself does not need it. |
+| `POST_NOTIFICATIONS` | Shows the after-call prompt on Android 13+. |
+| `INTERNET` | Subscription fetches, PenipuMY, and GitHub sync. |
+| `RECEIVE_BOOT_COMPLETED` | Restarts the periodic workers after reboot. WorkManager also persists them. |
+
+The after-call sheet is opened from the notification, which is a user tap. The app does not launch an activity from the call-state callback, so it stays within the background activity limits. The notification itself has the three actions: block as telemarketer, block as scam, or ignore. Adding a number writes `category` `telemarketer` or `scam` and marks the CSV dirty.
+
+## PenipuMY
+
+Leave this off unless you have a key from [PenipuMY](https://penipu.my/api/v1/docs). The request is:
+
+```
+GET https://api.penipu.my/v1/phone?q=+60…
+X-API-Key: <your key>
+```
+
+The call screen waits at most **2.5 seconds** (`PenipuPolicy.TIMEOUT_MS`). A timeout, HTTP error, or missing key allows the call when no earlier rule blocked it. Successful responses are cached on disk for 24 hours.
+
+A live or cached response blocks, and is copied onto the personal blocklist, when any of these is true:
+
+- `fraud == true` → category `scam`
+- `risk.score >= threshold` (default **40**, the PenipuMY medium band) → category `scam`
+- `spam == true` and neither of the above → category `spam`
+
+The note is `PenipuMY score=80` when a score is present. The next call to that normalized number is blocked by the local list and does not call PenipuMY again. The new row changes the blocklist hash, so the weekly GitHub sync uploads it with the rest of `rules/my-blocklist.csv`.
+
+PenipuMY asks developers not to embed keys in public clients. CallGuard stores the key in EncryptedSharedPreferences backed by the Android Keystore, and sends it only to `api.penipu.my`. A personal phone is still an API client: use a key you can revoke, and expect the free-tier quota.
+
+## GitHub rule sync
+
+1. Create a fine-grained personal access token whose only repository is the one that should hold the list (default `fenix79-newbie/call-guard`).
+2. Grant **Contents: Read and write**. CallGuard does not need any other permission.
+3. In **订阅与同步**, confirm owner, repository, branch (`main`), and path (`rules/my-blocklist.csv`).
+4. Paste the token and save it. The field is cleared after save. The token is not shown again.
+5. **立即检查并同步** uploads when the local canonical CSV hash differs from the last synced hash. An unchanged list skips the upload and does not call the API.
+6. **从 GitHub 拉取规则** merges the remote file back onto this phone. An empty phone becomes a copy of the remote file, which is how you restore the list on a new device.
+
+The file format is:
+
+```csv
+number,category,note,added_at
++60123456789,scam,PenipuMY score=80,2026-03-01T00:00:00Z
+```
+
+Rows are sorted by normalized number. The same number is kept once; the later `added_at` wins, and a tie keeps the on-device row. The commit is `chore(blocklist): sync personal blocklist (N numbers)` via `PUT /repos/{owner}/{repo}/contents/{path}` using the remote blob `sha`. A missing file is created. A `409` refetches once and retries the merge.
+
+`WorkManager` schedules `GithubSyncWorker` every 7 days with a connected-network constraint. Subscription URLs refresh about once a day on the same constraint.
+
+Subscribed files are separate from the personal CSV. They are not uploaded to GitHub. A subscription may be CSV or AdGuard-style text:
+
+```text
+! comments and # comments are ignored
++60190000000
+0130000000
+prefix:+6011
++6018*
+regex:^\+6099\d+
+```
+
+Only `https` URLs are accepted.
+
+## Language
+
+The in-app switch is **简体中文** (default), **English**, or **跟随系统**. `MainActivity` is an `AppCompatActivity`. The choice is applied with `AppCompatDelegate.setApplicationLocales`, so Chinese is `zh-CN` and English is `en`. An empty locale list follows the device. Strings live in `values/` (Chinese) and `values-en/`.
+
+## Build
+
+```bash
+./gradlew testDebugUnitTest assembleDebug
+```
+
+- Kotlin, Jetpack Compose, Material 3, Gradle Kotlin DSL
+- `compileSdk` / `targetSdk` 35, `minSdk` 29, JDK 17
+- `namespace` `com.callguard`
+- `applicationId` `my.fenix.callguard`
+- `versionName` `0.1.0` (`versionCode` 1)
+
+Release signing matches the train-alarm workflow. When these secrets exist, `.github/workflows/build-apk.yml` builds a PKCS12-signed release APK after the debug build:
+
+- `ANDROID_KEYSTORE_BASE64`
+- `ANDROID_KEYSTORE_PASSWORD`
+- `ANDROID_KEY_ALIAS`
+- `ANDROID_KEY_PASSWORD`
+
+Without the keystore secret, CI still runs `testDebugUnitTest assembleDebug` and uploads the debug APK.
+
+## Tests
+
+Unit tests cover Malaysian and international normalization, rule priority, the 3-minute repeated-call bypass, CSV/TXT parsing and merging, the dirty-hash skip, the PenipuMY JSON parser, and the rule that a PenipuMY hit is written to the local blocklist, marked dirty for GitHub, and then blocked locally without a second lookup.
