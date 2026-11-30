@@ -1,6 +1,7 @@
 package com.callguard.screening
 
 import android.Manifest
+import android.content.Context
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.provider.ContactsContract
@@ -95,25 +96,36 @@ class CallGuardScreeningService : CallScreeningService() {
 }
 
 object ContactsLookup {
-    fun isKnown(service: CallGuardScreeningService, e164: String?): Boolean {
+    fun isKnown(service: CallGuardScreeningService, e164: String?): Boolean = isKnown(service as Context, e164)
+
+    fun isKnown(context: Context, e164: String?): Boolean {
         if (e164.isNullOrBlank()) return false
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CONTACTS) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            return false
+        }
         val candidates = mutableListOf(e164, e164.removePrefix("+"))
         if (e164.startsWith("+60")) candidates.add("0" + e164.removePrefix("+60"))
-        for (candidate in candidates) {
-            val uri = Uri.withAppendedPath(
-                ContactsContract.PhoneLookup.CONTENT_FILTER_URI,
-                Uri.encode(candidate),
-            )
-            service.contentResolver.query(
-                uri,
-                arrayOf(ContactsContract.PhoneLookup._ID),
-                null,
-                null,
-                null,
-            )?.use { cursor ->
-                if (cursor.moveToFirst()) return true
+        return try {
+            for (candidate in candidates) {
+                val uri = Uri.withAppendedPath(
+                    ContactsContract.PhoneLookup.CONTENT_FILTER_URI,
+                    Uri.encode(candidate),
+                )
+                context.contentResolver.query(
+                    uri,
+                    arrayOf(ContactsContract.PhoneLookup._ID),
+                    null,
+                    null,
+                    null,
+                )?.use { cursor ->
+                    if (cursor.moveToFirst()) return true
+                }
             }
+            false
+        } catch (_: SecurityException) {
+            false
         }
-        return false
     }
 }

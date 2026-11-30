@@ -12,6 +12,9 @@ enum class DecisionAction {
 
 enum class DecisionReason {
     SCREENING_DISABLED,
+    EMERGENCY,
+    ALLOWLIST,
+    TEMPORARY_ALLOW,
     CONTACT_WHITELIST,
     REPEATED_CALL,
     LOCAL_BLOCKLIST,
@@ -35,6 +38,7 @@ data class ScreeningSettings(
     val penipuThreshold: Int = PenipuPolicy.DEFAULT_THRESHOLD,
     val blockMode: BlockMode = BlockMode.REJECT_AND_SILENCE,
     val postCallPromptEnabled: Boolean = true,
+    val temporaryAllowUntilMillis: Long = 0L,
 )
 
 data class ScreeningDecision(
@@ -59,6 +63,8 @@ data class ScreeningFacts(
     val remoteNumbers: Set<String>,
     val remotePrefixes: List<String>,
     val remoteRegexes: List<String> = emptyList(),
+    val allowNumbers: Set<String> = emptySet(),
+    val temporaryAllowUntilMillis: Long = 0L,
 )
 
 object ScreeningEngine {
@@ -99,6 +105,17 @@ object ScreeningEngine {
         )
 
         if (!settings.screeningEnabled) return allow(DecisionReason.SCREENING_DISABLED)
+
+        if (EmergencyNumbers.matches(facts.phone)) return allow(DecisionReason.EMERGENCY)
+
+        val keys = buildSet {
+            number?.let { add(it) }
+            EmergencyNumbers.lookupKey(facts.phone)?.let { add(it) }
+        }
+        if (keys.any { it in facts.allowNumbers }) return allow(DecisionReason.ALLOWLIST)
+
+        val until = facts.temporaryAllowUntilMillis.takeIf { it > 0L } ?: settings.temporaryAllowUntilMillis
+        if (until > facts.nowMillis) return allow(DecisionReason.TEMPORARY_ALLOW)
 
         if (settings.contactsWhitelistEnabled &&
             settings.readContactsGranted &&
@@ -161,6 +178,8 @@ object PostCallPolicy {
         if (decision.normalizedNumber == null) return false
         if (decision.reason == DecisionReason.CONTACT_WHITELIST) return false
         if (decision.reason == DecisionReason.SCREENING_DISABLED) return false
+        if (decision.reason == DecisionReason.EMERGENCY) return false
+        if (decision.reason == DecisionReason.ALLOWLIST) return false
         return true
     }
 }

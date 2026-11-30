@@ -152,6 +152,7 @@ class PenipuTest {
         assertEquals("+60123456789", saved.number)
         assertEquals("scam", saved.category)
         assertEquals("PenipuMY score=80", saved.note)
+        assertEquals(Sources.PENIPU, saved.source)
         assertTrue(SyncHash.isDirty(store.snapshot(), store.lastSyncedHash()))
         assertTrue(planSync(store.snapshot(), store.lastSyncedHash(), GithubConfig.defaults("token")) is SyncPlan.Ready)
 

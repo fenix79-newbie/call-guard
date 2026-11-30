@@ -1,0 +1,8 @@
+name = "callguard-reports"
+main = "worker.js"
+compatibility_date = "2024-12-01"
+
+# Create the namespace with `wrangler kv namespace create REPORTS` and paste the id here.
+[[kv_namespaces]]
+binding = "REPORTS"
+id = "replace-with-kv-namespace-id"

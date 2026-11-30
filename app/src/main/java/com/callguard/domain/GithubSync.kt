@@ -31,7 +31,7 @@ class GithubConfig(
             owner = "fenix79-newbie",
             repo = "call-guard",
             branch = "main",
-            path = "rules/my-blocklist.csv",
+            path = "rules/blocklist.txt",
             token = token,
         )
     }
@@ -76,12 +76,13 @@ sealed class SyncOutcome {
 class GithubSyncCoordinator(
     private val blocklist: BlocklistStore,
     private val api: GithubContentsApi,
+    private val inContacts: (String) -> Boolean = { false },
     private val config: () -> GithubConfig,
 ) {
     fun syncUp(): SyncOutcome {
         val current = config()
-        val entries = blocklist.snapshot()
-        when (val plan = planSync(entries, blocklist.lastSyncedHash(), current)) {
+        val uploadable = UploadPolicy.forPrivateSync(blocklist.snapshot(), inContacts)
+        when (val plan = planSync(uploadable, blocklist.lastSyncedHash(), current)) {
             SyncPlan.SkipUnchanged -> return SyncOutcome.SkippedUnchanged
             is SyncPlan.NotConfigured -> return SyncOutcome.NotConfigured(plan.missing)
             is SyncPlan.Ready -> Unit
@@ -93,11 +94,8 @@ class GithubSyncCoordinator(
         } catch (_: Exception) {
             return SyncOutcome.Failed("network")
         }
-        var remoteEntries = remote.text?.let { BlocklistCsv.parse(it) } ?: emptyList()
-        var sha = remote.sha
-        var merged = BlocklistCsv.merge(blocklist.snapshot(), remoteEntries)
-        try {
-            api.put(current, BlocklistCsv.render(merged), sha, commitMessage(merged.size))
+        val uploaded = try {
+            publish(current, remote.text, remote.sha)
         } catch (error: GithubException) {
             if (error.code != "conflict") return SyncOutcome.Failed(error.code)
             val again = try {
@@ -107,11 +105,8 @@ class GithubSyncCoordinator(
             } catch (_: Exception) {
                 return SyncOutcome.Failed("network")
             }
-            remoteEntries = again.text?.let { BlocklistCsv.parse(it) } ?: emptyList()
-            sha = again.sha
-            merged = BlocklistCsv.merge(blocklist.snapshot(), remoteEntries)
             try {
-                api.put(current, BlocklistCsv.render(merged), sha, commitMessage(merged.size))
+                publish(current, again.text, again.sha)
             } catch (retry: GithubException) {
                 return SyncOutcome.Failed(retry.code)
             } catch (_: Exception) {
@@ -120,8 +115,7 @@ class GithubSyncCoordinator(
         } catch (_: Exception) {
             return SyncOutcome.Failed("network")
         }
-        blocklist.replace(merged, SyncHash.of(merged))
-        return SyncOutcome.Uploaded(merged.size)
+        return SyncOutcome.Uploaded(uploaded)
     }
 
     fun pull(): SyncOutcome {
@@ -136,13 +130,24 @@ class GithubSyncCoordinator(
             return SyncOutcome.Failed("network")
         }
         if (remote.text == null) return SyncOutcome.Failed("not_found")
-        val remoteEntries = BlocklistCsv.parse(remote.text)
+        val remoteEntries = BlocklistTxt.parse(remote.text)
         val merged = BlocklistCsv.merge(blocklist.snapshot(), remoteEntries)
-        val remoteHash = SyncHash.of(remoteEntries)
-        val mergedHash = SyncHash.of(merged)
-        val last = if (mergedHash == remoteHash) remoteHash else blocklist.lastSyncedHash()
+        val uploadableMerged = UploadPolicy.forPrivateSync(merged, inContacts)
+        val uploadableRemote = UploadPolicy.forPrivateSync(remoteEntries, inContacts)
+        val mergedHash = SyncHash.of(uploadableMerged)
+        val remoteHash = SyncHash.of(uploadableRemote)
+        val last = if (mergedHash == remoteHash) mergedHash else blocklist.lastSyncedHash()
         blocklist.replace(merged, last)
         return SyncOutcome.Pulled(merged.size)
+    }
+
+    private fun publish(current: GithubConfig, remoteText: String?, sha: String?): Int {
+        val remoteEntries = remoteText?.let { BlocklistTxt.parse(it) } ?: emptyList()
+        val merged = BlocklistCsv.merge(blocklist.snapshot(), remoteEntries)
+        val uploadable = UploadPolicy.forPrivateSync(merged, inContacts)
+        api.put(current, BlocklistTxt.renderSanitized(uploadable), sha, commitMessage(uploadable.size))
+        blocklist.replace(merged, SyncHash.of(uploadable))
+        return uploadable.size
     }
 }
 
