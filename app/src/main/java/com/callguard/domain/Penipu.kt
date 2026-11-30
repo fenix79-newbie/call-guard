@@ -71,7 +71,7 @@ object PenipuRequests {
             headers = linkedMapOf(
                 "X-API-Key" to apiKey,
                 "Accept" to "application/json",
-                "User-Agent" to "CallGuard/0.1.0",
+                "User-Agent" to "CallGuard/0.3.0",
             ),
         )
     }

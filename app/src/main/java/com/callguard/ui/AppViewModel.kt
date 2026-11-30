@@ -10,12 +10,13 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.callguard.BuildConfig
 import com.callguard.CallGuardApp
-import com.callguard.data.Subscription
+import com.callguard.domain.ActiveRules
 import com.callguard.domain.AppLanguage
+import com.callguard.domain.BuiltinFilters
+import com.callguard.domain.CommunityPolicy
+import com.callguard.domain.Subscription
 import com.callguard.domain.BlockMode
 import com.callguard.domain.BlocklistEntry
-import com.callguard.domain.ClientHash
-import com.callguard.domain.CommunityReports
 import com.callguard.domain.DecisionAction
 import com.callguard.domain.DecisionReason
 import com.callguard.domain.EmergencyNumbers
@@ -29,9 +30,9 @@ import com.callguard.domain.Sources
 import com.callguard.domain.SyncHash
 import com.callguard.domain.SyncOutcome
 import com.callguard.domain.UploadPolicy
-import com.callguard.domain.UtcDates
 import com.callguard.domain.isNewerRelease
 import com.callguard.screening.ContactsLookup
+import com.callguard.work.WorkScheduler
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -111,6 +112,16 @@ data class UiState(
     val penipuKeySet: Boolean = false,
     val penipuThreshold: Int = 40,
     val language: AppLanguage = AppLanguage.ZH,
+    val remoteRulesEnabled: Boolean = true,
+    val prefixRegexEnabled: Boolean = true,
+    val autoUpdateRules: Boolean = true,
+    val updateIntervalHours: Int = 24,
+    val communityContribution: Boolean = false,
+    val communityEndpointReady: Boolean = false,
+    val autoCheckUpdates: Boolean = true,
+    val blockedTotal: Int = 0,
+    val activeRuleCount: Int = 0,
+    val blockedRecent: Int = 0,
     val busy: Boolean = false,
     val banner: Banner? = null,
 )
@@ -124,6 +135,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     init {
         refresh()
+        if (_state.value.subscriptions.any { it.enabled && it.updatedAt == 0L }) {
+            refreshSubscriptions(announce = false)
+        }
     }
 
     fun onResume() {
@@ -137,6 +151,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val entries = graph.blocklist.snapshot()
         val uploadable = UploadPolicy.forPrivateSync(entries) { ContactsLookup.isKnown(getApplication(), it) }
         val previous = _state.value
+        val history = graph.history.list()
+        val compiled = graph.remoteRules.compiled()
+        val remoteOn = graph.settings.remoteRulesEnabled()
+        val patternsOn = graph.settings.prefixRegexEnabled()
+        val now = System.currentTimeMillis()
+        val weekAgo = now - 7L * 24L * 60L * 60L * 1000L
         _state.value = UiState(
             screeningEnabled = settings.screeningEnabled,
             roleHeld = roleHeld(),
@@ -147,7 +167,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             } else {
                 true
             },
-            history = graph.history.list(),
+            history = history,
             blocklist = entries.sortedBy { it.number },
             prefixes = graph.settings.prefixes(),
             regexes = graph.settings.regexes(),
@@ -175,6 +195,28 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             penipuKeySet = !graph.secrets.penipuKey().isNullOrBlank(),
             penipuThreshold = settings.penipuThreshold,
             language = graph.settings.language(),
+            remoteRulesEnabled = remoteOn,
+            prefixRegexEnabled = patternsOn,
+            autoUpdateRules = graph.settings.autoUpdateRules(),
+            updateIntervalHours = graph.settings.updateIntervalHours(),
+            communityContribution = graph.settings.communityContributionEnabled(),
+            communityEndpointReady = CommunityPolicy.endpoint(
+                enabled = true,
+                customUrl = graph.settings.workerUrl(),
+            ) != null,
+            autoCheckUpdates = graph.settings.autoCheckUpdates(),
+            blockedTotal = history.count { it.action == DecisionAction.BLOCK },
+            activeRuleCount = ActiveRules.count(
+                localNumbers = entries.size,
+                prefixes = graph.settings.prefixes().size,
+                regexes = graph.settings.regexes().size,
+                remoteNumbers = compiled.remoteNumbers.size,
+                remotePrefixes = compiled.remotePrefixes.size,
+                remoteRegexes = compiled.remoteRegexes.size,
+                prefixRegexEnabled = patternsOn,
+                remoteEnabled = remoteOn,
+            ),
+            blockedRecent = history.count { it.action == DecisionAction.BLOCK && it.atMillis >= weekAgo },
             busy = previous.busy,
             banner = previous.banner,
         )
@@ -184,6 +226,23 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun setScreening(enabled: Boolean) = update { graph.settings.setScreeningEnabled(enabled) }
     fun setBlockHidden(enabled: Boolean) = update { graph.settings.setBlockHidden(enabled) }
     fun setBlockInternational(enabled: Boolean) = update { graph.settings.setBlockInternational(enabled) }
+    fun setRemoteRules(enabled: Boolean) = update { graph.settings.setRemoteRulesEnabled(enabled) }
+    fun setPrefixRegex(enabled: Boolean) = update { graph.settings.setPrefixRegexEnabled(enabled) }
+
+    fun setAutoUpdateRules(enabled: Boolean) {
+        graph.settings.setAutoUpdateRules(enabled)
+        WorkScheduler.schedule(getApplication())
+        refresh()
+    }
+
+    fun setUpdateInterval(hours: Int) {
+        graph.settings.setUpdateIntervalHours(hours)
+        WorkScheduler.schedule(getApplication())
+        refresh()
+    }
+
+    fun setCommunityContribution(enabled: Boolean) = update { graph.settings.setCommunityContribution(enabled) }
+    fun setAutoCheckUpdates(enabled: Boolean) = update { graph.settings.setAutoCheckUpdates(enabled) }
     fun setRepeated(enabled: Boolean) = update { graph.settings.setRepeatedBypass(enabled) }
     fun setPostCall(enabled: Boolean) = update { graph.settings.setPostCallPrompt(enabled) }
     fun setContactsWhitelist(enabled: Boolean) = update { graph.settings.setContactsWhitelist(enabled) }
@@ -286,32 +345,60 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         graph.settings.setRegexes(graph.settings.regexes().filterNot { it == raw })
     }
 
-    fun addSubscription(url: String) {
+    fun addSubscription(url: String, name: String = "") {
         val trimmed = url.trim()
         if (!RuleUrls.isAllowed(trimmed)) {
             banner(Banner(BannerKind.BAD_URL))
             return
         }
-        val current = graph.remoteRules.subscriptions().filterNot { it.url == trimmed }
-        graph.remoteRules.saveSubscriptions(current + Subscription(trimmed, true))
+        val current = graph.remoteRules.subscriptions()
+        val spec = BuiltinFilters.byUrl(trimmed)
+        val next = if (current.any { it.url == trimmed }) {
+            current.map { item ->
+                if (item.url != trimmed) {
+                    item
+                } else {
+                    item.copy(
+                        enabled = true,
+                        name = name.trim().ifBlank { item.name },
+                        builtin = spec != null || item.builtin,
+                    )
+                }
+            }
+        } else {
+            current + Subscription(
+                url = trimmed,
+                enabled = true,
+                name = name.trim().ifBlank { spec?.name.orEmpty() },
+                builtin = spec != null,
+            )
+        }
+        graph.remoteRules.saveSubscriptions(next)
         refresh()
     }
 
-    fun setSubscriptionEnabled(url: String, enabled: Boolean) = update {
+    fun setSubscriptionEnabled(url: String, enabled: Boolean) {
         val next = graph.remoteRules.subscriptions().map {
             if (it.url == url) it.copy(enabled = enabled) else it
         }
         graph.remoteRules.saveSubscriptions(next)
+        refresh()
+        val item = next.firstOrNull { it.url == url }
+        if (enabled && item != null && item.updatedAt == 0L) refreshSubscription(url)
     }
 
     fun removeSubscription(url: String) = update {
-        graph.remoteRules.saveSubscriptions(graph.remoteRules.subscriptions().filterNot { it.url == url })
+        val current = graph.remoteRules.subscriptions()
+        if (current.any { it.url == url && it.builtin }) return@update
+        graph.remoteRules.saveSubscriptions(current.filterNot { it.url == url })
     }
 
-    fun refreshSubscriptions() = launchIo {
-        val (count, errors) = graph.subscriptions.refresh()
+    fun refreshSubscription(url: String) = launchIo {
+        val (count, errors) = graph.subscriptions.refresh(url)
         Banner(BannerKind.SUBS, arg = count, extra = errors)
     }
+
+    fun refreshSubscriptions() = refreshSubscriptions(announce = true)
 
     fun saveGithubToken(token: String) {
         graph.secrets.setGithubToken(token)
@@ -339,7 +426,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         graph.settings.saveGithub(owner, repo, branch, path)
         val outcome = graph.github.syncUp()
         graph.settings.recordSync(outcome)
-        val sent = runCatching { pushCommunity() }.getOrDefault(0)
+        val sent = runCatching { graph.pushCommunityReports() }.getOrDefault(0)
         if (sent > 0 && (outcome is SyncOutcome.SkippedUnchanged || outcome is SyncOutcome.Pulled)) {
             Banner(BannerKind.COMMUNITY, sent)
         } else {
@@ -418,9 +505,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun maybeCheckForUpdate() {
+        if (!graph.settings.autoCheckUpdates()) return
         val now = System.currentTimeMillis()
         if (now - graph.settings.lastUpdateCheckAt() < UPDATE_INTERVAL_MS) return
         checkForUpdate(manual = false)
+    }
+
+    private fun refreshSubscriptions(announce: Boolean) = launchIo(announce) {
+        val (count, errors) = graph.subscriptions.refresh()
+        val sent = if (announce) runCatching { graph.pushCommunityReports() }.getOrDefault(0) else 0
+        if (sent > 0) Banner(BannerKind.COMMUNITY, sent) else Banner(BannerKind.SUBS, arg = count, extra = errors)
     }
 
     private fun checkForUpdate(manual: Boolean) {
@@ -458,19 +552,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         return UpdateFetch(null, UpdateOffer(release.tag, release.notes, release.apkName, url))
     }
 
-    private fun pushCommunity(): Int {
-        val url = graph.settings.workerUrl()
-        if (url.isBlank()) return 0
-        val reports = CommunityReports.build(
-            entries = graph.blocklist.snapshot(),
-            inContacts = { ContactsLookup.isKnown(getApplication(), it) },
-            clientHash = ClientHash.of(graph.settings.installId()),
-            date = UtcDates.day(System.currentTimeMillis()),
-        )
-        return graph.community.post(url, reports)
-    }
-
-    private fun launchIo(block: suspend () -> Banner) {
+    private fun launchIo(announce: Boolean = true, block: suspend () -> Banner) {
         viewModelScope.launch {
             _state.value = _state.value.copy(busy = true)
             val banner = try {
@@ -478,7 +560,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             } catch (_: Exception) {
                 Banner(BannerKind.NETWORK)
             }
-            _state.value = _state.value.copy(busy = false, banner = banner)
+            _state.value = _state.value.copy(
+                busy = false,
+                banner = if (announce) banner else _state.value.banner,
+            )
             refresh()
         }
     }

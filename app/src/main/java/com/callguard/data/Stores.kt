@@ -20,7 +20,10 @@ import com.callguard.domain.PenipuPhoneReport
 import com.callguard.domain.RecentCallLog
 import com.callguard.domain.RuleSnapshot
 import com.callguard.domain.ScreeningSettings
+import com.callguard.domain.Subscription
+import com.callguard.domain.SubscriptionCatalog
 import com.callguard.domain.SyncOutcome
+import com.callguard.domain.UpdateSchedule
 import java.io.File
 
 class SettingsStore(private val prefs: SharedPreferences) {
@@ -48,6 +51,36 @@ class SettingsStore(private val prefs: SharedPreferences) {
     fun setRepeatedBypass(value: Boolean) = prefs.edit().putBoolean(KEY_REPEATED, value).apply()
     fun setBlockHidden(value: Boolean) = prefs.edit().putBoolean(KEY_HIDDEN, value).apply()
     fun setBlockInternational(value: Boolean) = prefs.edit().putBoolean(KEY_INTL, value).apply()
+
+    fun remoteRulesEnabled(): Boolean = prefs.getBoolean(KEY_REMOTE, true)
+
+    fun setRemoteRulesEnabled(value: Boolean) = prefs.edit().putBoolean(KEY_REMOTE, value).apply()
+
+    fun prefixRegexEnabled(): Boolean = prefs.getBoolean(KEY_PREFIX_REGEX, true)
+
+    fun setPrefixRegexEnabled(value: Boolean) = prefs.edit().putBoolean(KEY_PREFIX_REGEX, value).apply()
+
+    fun autoUpdateRules(): Boolean = prefs.getBoolean(KEY_AUTO_RULES, true)
+
+    fun setAutoUpdateRules(value: Boolean) = prefs.edit().putBoolean(KEY_AUTO_RULES, value).apply()
+
+    fun updateIntervalHours(): Int = UpdateSchedule.coerce(prefs.getInt(KEY_INTERVAL, 24))
+
+    fun setUpdateIntervalHours(hours: Int) {
+        prefs.edit().putInt(KEY_INTERVAL, UpdateSchedule.coerce(hours)).apply()
+    }
+
+    /** Existing installs that already saved a Worker URL keep contributing until the switch is changed. */
+    fun communityContributionEnabled(): Boolean {
+        if (prefs.contains(KEY_CONTRIB)) return prefs.getBoolean(KEY_CONTRIB, false)
+        return workerUrl().isNotBlank()
+    }
+
+    fun setCommunityContribution(value: Boolean) = prefs.edit().putBoolean(KEY_CONTRIB, value).apply()
+
+    fun autoCheckUpdates(): Boolean = prefs.getBoolean(KEY_AUTO_APP, true)
+
+    fun setAutoCheckUpdates(value: Boolean) = prefs.edit().putBoolean(KEY_AUTO_APP, value).apply()
     fun setPenipuEnabled(value: Boolean) = prefs.edit().putBoolean(KEY_PENIPU, value).apply()
     fun setThreshold(value: Int) = prefs.edit().putInt(KEY_THRESHOLD, value.coerceIn(0, 100)).apply()
     fun setBlockMode(mode: BlockMode) = prefs.edit().putString(KEY_MODE, mode.name).apply()
@@ -150,6 +183,12 @@ class SettingsStore(private val prefs: SharedPreferences) {
         private const val KEY_REPEATED = "repeated_bypass"
         private const val KEY_HIDDEN = "block_hidden"
         private const val KEY_INTL = "block_international"
+        private const val KEY_REMOTE = "remote_rules_enabled"
+        private const val KEY_PREFIX_REGEX = "prefix_regex_enabled"
+        private const val KEY_AUTO_RULES = "auto_update_rules"
+        private const val KEY_INTERVAL = "update_interval_hours"
+        private const val KEY_CONTRIB = "community_contribution"
+        private const val KEY_AUTO_APP = "auto_check_updates"
         private const val KEY_PENIPU = "penipu_enabled"
         private const val KEY_THRESHOLD = "penipu_threshold"
         private const val KEY_TTL_HOURS = "penipu_ttl_hours"
@@ -380,54 +419,114 @@ class PenipuCacheStore(private val file: File) {
     }
 }
 
-data class Subscription(val url: String, val enabled: Boolean)
-
 class RemoteRuleStore(private val context: Context) {
     private val subFile = File(context.filesDir, "subscriptions.json")
     private val compiledFile = File(context.filesDir, "remote-rules.json")
     private val lock = Any()
 
-    fun subscriptions(): List<Subscription> = synchronized(lock) { readSubs() }
-
-    fun saveSubscriptions(items: List<Subscription>) = synchronized(lock) {
-        subFile.parentFile?.mkdirs()
-        val encoded = items.map { mapOf("url" to it.url, "enabled" to it.enabled) }
-        subFile.writeText(JsonMini.encode(encoded))
+    fun subscriptions(): List<Subscription> = synchronized(lock) {
+        val current = readSubs()
+        val merged = SubscriptionCatalog.ensureBuiltins(current)
+        if (!subFile.exists() || merged != current) writeSubs(merged)
+        merged
     }
 
-    fun saveCompiled(snapshot: RuleSnapshot) = synchronized(lock) {
-        compiledFile.parentFile?.mkdirs()
-        compiledFile.writeText(
-            JsonMini.encode(
-                mapOf(
-                    "numbers" to snapshot.remoteNumbers.sorted(),
-                    "prefixes" to snapshot.remotePrefixes,
-                    "regexes" to snapshot.remoteRegexes,
-                ),
-            ),
+    fun saveSubscriptions(items: List<Subscription>) = synchronized(lock) {
+        writeSubs(SubscriptionCatalog.ensureBuiltins(items))
+    }
+
+    fun hasPerSourceRules(): Boolean = synchronized(lock) {
+        if (!compiledFile.exists()) return@synchronized false
+        val root = JsonMini.parseObject(compiledFile.readText()) ?: return@synchronized false
+        root["sources"] is Map<*, *>
+    }
+
+    fun saveSource(
+        url: String,
+        numbers: Set<String>,
+        prefixes: List<String>,
+        regexes: List<String>,
+        updatedAt: Long,
+    ) = synchronized(lock) {
+        val capped = numbers.sorted().take(MAX_NUMBERS).toSet()
+        val count = capped.size + prefixes.size + regexes.size
+        val subs = readSubs().map { item ->
+            if (item.url == url) item.copy(ruleCount = count, updatedAt = updatedAt) else item
+        }
+        writeSubs(subs)
+        val sources = readSources().toMutableMap()
+        sources[url] = RuleSnapshot(
+            remoteNumbers = capped,
+            remotePrefixes = prefixes,
+            remoteRegexes = regexes,
         )
+        writeSources(sources)
     }
 
     fun compiled(): RuleSnapshot = synchronized(lock) {
         if (!compiledFile.exists()) return@synchronized RuleSnapshot()
-        val obj = JsonMini.parseObject(compiledFile.readText()) ?: return@synchronized RuleSnapshot()
-        RuleSnapshot(
-            remoteNumbers = (JsonMini.array(obj, "numbers").orEmpty().mapNotNull { it as? String }).toSet(),
-            remotePrefixes = JsonMini.array(obj, "prefixes").orEmpty().mapNotNull { it as? String },
-            remoteRegexes = JsonMini.array(obj, "regexes").orEmpty().mapNotNull { it as? String },
-        )
+        val root = JsonMini.parseObject(compiledFile.readText()) ?: return@synchronized RuleSnapshot()
+        if (root["sources"] !is Map<*, *>) {
+            return@synchronized RuleSnapshot(
+                remoteNumbers = stringSet(root, "numbers"),
+                remotePrefixes = stringList(root, "prefixes"),
+                remoteRegexes = stringList(root, "regexes"),
+            )
+        }
+        SubscriptionCatalog.mergeEnabled(readSubs(), readSources())
     }
 
     private fun readSubs(): List<Subscription> {
         if (!subFile.exists()) return emptyList()
-        val parsed = JsonMini.parse(subFile.readText()) as? List<*> ?: return emptyList()
-        return parsed.mapNotNull { item ->
-            val map = item as? Map<*, *> ?: return@mapNotNull null
+        return SubscriptionCatalog.decode(subFile.readText())
+    }
+
+    private fun writeSubs(items: List<Subscription>) {
+        subFile.parentFile?.mkdirs()
+        subFile.writeText(SubscriptionCatalog.encode(items))
+    }
+
+    private fun readSources(): Map<String, RuleSnapshot> {
+        if (!compiledFile.exists()) return emptyMap()
+        val root = JsonMini.parseObject(compiledFile.readText()) ?: return emptyMap()
+        val sources = root["sources"] as? Map<*, *> ?: return emptyMap()
+        val out = linkedMapOf<String, RuleSnapshot>()
+        for ((key, value) in sources) {
+            if (key !is String) continue
+            val obj = value as? Map<*, *> ?: continue
             @Suppress("UNCHECKED_CAST")
-            val obj = map as Map<String, Any?>
-            val url = JsonMini.str(obj, "url") ?: return@mapNotNull null
-            Subscription(url, JsonMini.bool(obj, "enabled"))
+            val map = obj as Map<String, Any?>
+            out[key] = RuleSnapshot(
+                remoteNumbers = stringSet(map, "numbers"),
+                remotePrefixes = stringList(map, "prefixes"),
+                remoteRegexes = stringList(map, "regexes"),
+            )
         }
+        return out
+    }
+
+    private fun writeSources(sources: Map<String, RuleSnapshot>) {
+        compiledFile.parentFile?.mkdirs()
+        val encoded = sources.mapValues { (_, snapshot) ->
+            mapOf(
+                "numbers" to snapshot.remoteNumbers.sorted(),
+                "prefixes" to snapshot.remotePrefixes,
+                "regexes" to snapshot.remoteRegexes,
+            )
+        }
+        compiledFile.writeText(JsonMini.encode(mapOf("sources" to encoded)))
+    }
+
+    private fun stringSet(map: Map<String, Any?>, key: String): Set<String> {
+        return JsonMini.array(map, key).orEmpty().mapNotNull { it as? String }.toSet()
+    }
+
+    private fun stringList(map: Map<String, Any?>, key: String): List<String> {
+        return JsonMini.array(map, key).orEmpty().mapNotNull { it as? String }
+    }
+
+    private companion object {
+        const val MAX_NUMBERS = 50_000
     }
 }
 

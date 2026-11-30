@@ -22,10 +22,14 @@ import com.callguard.data.SettingsStore
 import com.callguard.data.SubscriptionSync
 import com.callguard.data.buildHttpClient
 import com.callguard.data.buildPenipuClient
+import com.callguard.domain.ActiveRules
 import com.callguard.domain.AppLanguage
+import com.callguard.domain.ClientHash
+import com.callguard.domain.CommunityPolicy
+import com.callguard.domain.CommunityReports
 import com.callguard.domain.GithubSyncCoordinator
-import com.callguard.domain.RuleSnapshot
 import com.callguard.domain.ScreeningPipeline
+import com.callguard.domain.UtcDates
 import com.callguard.work.WorkScheduler
 import java.io.File
 
@@ -66,13 +70,12 @@ class AppGraph(context: Context) {
         recentCalls = recentCalls,
         history = history,
         rules = {
-            val compiled = remoteRules.compiled()
-            RuleSnapshot(
-                prefixes = settings.prefixes(),
-                regexes = settings.regexes(),
-                remoteNumbers = compiled.remoteNumbers,
-                remotePrefixes = compiled.remotePrefixes,
-                remoteRegexes = compiled.remoteRegexes,
+            ActiveRules.snapshot(
+                localPrefixes = settings.prefixes(),
+                localRegexes = settings.regexes(),
+                remote = remoteRules.compiled(),
+                prefixRegexEnabled = settings.prefixRegexEnabled(),
+                remoteEnabled = settings.remoteRulesEnabled(),
             )
         },
         settings = { settings.current() },
@@ -90,6 +93,18 @@ class AppGraph(context: Context) {
     val community = CommunityClient(transport)
     val callWatcher = CallEndWatcher(appContext)
     val notifications = com.callguard.call.PostCallNotifications(appContext)
+
+    fun pushCommunityReports(): Int {
+        if (!settings.communityContributionEnabled()) return 0
+        val url = CommunityPolicy.endpoint(enabled = true, customUrl = settings.workerUrl()) ?: return 0
+        val reports = CommunityReports.build(
+            entries = blocklist.snapshot(),
+            inContacts = { ContactsLookup.isKnown(appContext, it) },
+            clientHash = ClientHash.of(settings.installId()),
+            date = UtcDates.day(System.currentTimeMillis()),
+        )
+        return community.post(url, reports)
+    }
 
     fun applyLanguage(language: AppLanguage) {
         val locales = when (language) {
