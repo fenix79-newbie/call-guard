@@ -1,6 +1,6 @@
 # CallGuard
 
-CallGuard (`my.fenix.callguard`) is a personal Android spam-call screen for Malaysia. It runs on the phone, keeps the blocklist on the device, and can publish a sanitized copy to a private GitHub file. Version 0.2.0 targets Android 10 and newer (`minSdk 29`) so it can hold `ROLE_CALL_SCREENING`.
+CallGuard (`my.fenix.callguard`) is a personal Android spam-call screen for Malaysia. It runs on the phone, keeps the blocklist on the device, and can publish a sanitized copy to a private GitHub file. Version 0.3.0 targets Android 10 and newer (`minSdk 29`) so it can hold `ROLE_CALL_SCREENING`.
 
 The app does not ship a cloud account or analytics. Remote lists are whatever HTTPS URLs you subscribe to. PenipuMY is optional and only runs when you paste your own API key. A Cloudflare Worker is also optional: private GitHub sync works with no server.
 
@@ -100,7 +100,7 @@ PenipuMY asks developers not to embed keys in public clients. CallGuard stores t
 
 1. Create a fine-grained personal access token whose only repository is the one that should hold the list (default `fenix79-newbie/call-guard`).
 2. Grant **Contents: Read and write**. CallGuard does not need any other permission.
-3. In **规则同步**, confirm owner, repository, branch (`main`), and path (`rules/blocklist.txt`).
+3. In **设置 → 高级与开发者设置** (or **规则 → 同步与社区贡献 → 高级 / 开发者同步设置**), confirm owner, repository, branch (`main`), and path (`rules/blocklist.txt`).
 4. Paste the token and save it. The field is cleared after save. The token is not shown again.
 5. **立即检查并同步** uploads when the sanitized list hash differs from the last synced hash. An unchanged list skips the upload and does not call the API.
 6. **从 GitHub 拉取规则** merges the remote file back onto this phone. An empty phone becomes a copy of the remote file, which is how you restore the list on a new device.
@@ -117,7 +117,7 @@ Before anything is uploaded, CallGuard drops numbers that are in the phone's con
 
 `012-3456789` and `03-20231888` are stored as `+60123456789` and `+60320231888`. A line starting with `#` or `!` is a comment. `# [scam]` sets the category for the following numbers, and `+60… # scam` sets it for that line. Subscribed `.csv` files are still parsed. The same number is kept once; the later `added_at` wins, and a tie keeps the on-device row. The commit is `chore(blocklist): sync personal blocklist (N numbers)`. A missing file is created. A `409` refetches once and retries the merge.
 
-Community reporting is separate. Save a Cloudflare Worker base URL under **规则同步** if you want it. The payload is only `number`, `reason`, `client_hash`, `payload_hash`, and the UTC date. `cloudflare-worker/` is a free-tier Worker, and `.github/workflows/aggregate-rules.yml` turns `GET /export` into `rules/blocklist.txt` once a week. It does nothing until `CF_WORKER_URL` and `CF_EXPORT_TOKEN` are set. `MIN_REPORTS` defaults to 1.
+Community reporting is separate. Turn on **允许匿名贡献拦截号码** under **规则 → 同步与社区贡献**. A self-hosted Cloudflare Worker URL can be saved in the advanced section; contacts and PenipuMY numbers are still left out. The payload is only `number`, `reason`, `client_hash`, `payload_hash`, and the UTC date. `cloudflare-worker/` is a free-tier Worker, and `.github/workflows/aggregate-rules.yml` turns `GET /export` into `rules/blocklist.txt` once a week. It does nothing until `CF_WORKER_URL` and `CF_EXPORT_TOKEN` are set. `MIN_REPORTS` defaults to 1.
 
 The app also checks GitHub Releases on open, at most once every 24 hours, and from **检查更新** in Settings. A newer `vX.Y.Z` tag that has an `.apk` asset can be downloaded and installed on the phone. The token is sent only to `api.github.com`.
 
@@ -150,7 +150,7 @@ The in-app switch is **简体中文** (default), **English**, or **跟随系统*
 - `compileSdk` / `targetSdk` 35, `minSdk` 29, JDK 17
 - `namespace` `com.callguard`
 - `applicationId` `my.fenix.callguard`
-- `versionName` `0.2.0` (`versionCode` 2)
+- `versionName` `0.3.0` (`versionCode` 3)
 
 Release builds enable R8 (`isMinifyEnabled` and `isShrinkResources`). Signing matches the train-alarm workflow: `signingConfigs.release` uses a PKCS12 keystore only when `ANDROID_KEYSTORE_PATH`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, and `ANDROID_KEY_PASSWORD` are all set. When these secrets exist, `.github/workflows/build-apk.yml` builds a signed release APK, checks it with `apksigner`, and reads `versionName` / `versionCode` from `app/build.gradle.kts`:
 

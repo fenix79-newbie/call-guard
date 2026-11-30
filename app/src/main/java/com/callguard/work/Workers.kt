@@ -19,8 +19,12 @@ import java.util.concurrent.TimeUnit
 class GithubSyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
         val graph = (applicationContext as CallGuardApp).graph
-        val outcome = withContext(Dispatchers.IO) { graph.github.syncUp() }
-        graph.settings.recordSync(outcome)
+        val outcome = withContext(Dispatchers.IO) {
+            val sync = graph.github.syncUp()
+            graph.settings.recordSync(sync)
+            runCatching { graph.pushCommunityReports() }
+            sync
+        }
         return when (outcome) {
             is SyncOutcome.Failed -> if (outcome.code == "network") Result.retry() else Result.failure()
             else -> Result.success()
@@ -50,11 +54,17 @@ object WorkScheduler {
         val github = PeriodicWorkRequestBuilder<GithubSyncWorker>(7, TimeUnit.DAYS)
             .setConstraints(constraints)
             .build()
-        val subscriptions = PeriodicWorkRequestBuilder<SubscriptionSyncWorker>(1, TimeUnit.DAYS)
-            .setConstraints(constraints)
-            .build()
         val manager = WorkManager.getInstance(context)
         manager.enqueueUniquePeriodicWork(GITHUB, ExistingPeriodicWorkPolicy.UPDATE, github)
+        val settings = (context.applicationContext as CallGuardApp).graph.settings
+        if (!settings.autoUpdateRules()) {
+            manager.cancelUniqueWork(SUBSCRIPTIONS)
+            return
+        }
+        val hours = settings.updateIntervalHours().toLong()
+        val subscriptions = PeriodicWorkRequestBuilder<SubscriptionSyncWorker>(hours, TimeUnit.HOURS)
+            .setConstraints(constraints)
+            .build()
         manager.enqueueUniquePeriodicWork(SUBSCRIPTIONS, ExistingPeriodicWorkPolicy.UPDATE, subscriptions)
     }
 }

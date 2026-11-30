@@ -13,7 +13,6 @@ import com.callguard.domain.PenipuGateway
 import com.callguard.domain.PenipuPhoneReport
 import com.callguard.domain.PenipuPolicy
 import com.callguard.domain.RuleParser
-import com.callguard.domain.RuleSnapshot
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -135,19 +134,18 @@ class SubscriptionSync(
     private val http: HttpTransport,
     private val store: RemoteRuleStore,
 ) {
-    fun refresh(): Pair<Int, Int> {
-        val numbers = linkedSetOf<String>()
-        val prefixes = linkedSetOf<String>()
-        val regexes = linkedSetOf<String>()
+    fun refresh(onlyUrl: String? = null): Pair<Int, Int> {
+        val subs = store.subscriptions()
+        val refreshAll = onlyUrl == null || !store.hasPerSourceRules()
         var errors = 0
-        for (subscription in store.subscriptions()) {
+        for (subscription in subs) {
             if (!subscription.enabled) continue
-            if (numbers.size >= MAX_NUMBERS) break
+            if (!refreshAll && subscription.url != onlyUrl) continue
             try {
                 val response = http.execute(
                     HttpRequest(
                         url = subscription.url,
-                        headers = mapOf("User-Agent" to "CallGuard/0.1.0", "Accept" to "text/plain"),
+                        headers = mapOf("User-Agent" to "CallGuard/0.3.0", "Accept" to "text/plain"),
                     ),
                     TIMEOUT_MS,
                 )
@@ -156,24 +154,23 @@ class SubscriptionSync(
                     continue
                 }
                 val parsed = RuleParser.parse(response.body, sourceNote = "subscribed")
+                val numbers = linkedSetOf<String>()
                 for (entry in parsed.entries) {
                     if (numbers.size >= MAX_NUMBERS) break
                     numbers.add(entry.number)
                 }
-                prefixes.addAll(parsed.prefixes)
-                regexes.addAll(parsed.regexes)
+                store.saveSource(
+                    url = subscription.url,
+                    numbers = numbers,
+                    prefixes = parsed.prefixes,
+                    regexes = parsed.regexes,
+                    updatedAt = System.currentTimeMillis(),
+                )
             } catch (_: Exception) {
                 errors++
             }
         }
-        store.saveCompiled(
-            RuleSnapshot(
-                remoteNumbers = numbers,
-                remotePrefixes = prefixes.toList(),
-                remoteRegexes = regexes.toList(),
-            ),
-        )
-        return numbers.size to errors
+        return store.compiled().remoteNumbers.size to errors
     }
 
     private companion object {
