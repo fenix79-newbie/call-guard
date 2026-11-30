@@ -27,19 +27,30 @@ object RuleParser {
         val entries = linkedMapOf<String, BlocklistEntry>()
         val prefixes = linkedSetOf<String>()
         val regexes = linkedSetOf<String>()
+        var inherited = "remote"
         for (rawLine in BlocklistCsv.splitLines(text)) {
             val line = rawLine.trim()
-            if (line.isEmpty() || line.startsWith("!") || line.startsWith("#") || line.startsWith("[")) continue
-            if (!line.contains(",")) {
-                classifyToken(line, sourceNote, addedAt, entries, prefixes, regexes)
+            if (line.isEmpty() || line.startsWith("[")) continue
+            if (line.startsWith("!") || line.startsWith("#")) {
+                BlocklistTxt.headerReason(line)?.let { inherited = it }
                 continue
             }
-            val cols = BlocklistCsv.parseLine(line).map { it.trim() }
+            val (body, comment) = BlocklistTxt.splitInline(line)
+            if (body.isEmpty()) continue
+            val inline = comment?.let { BlocklistTxt.reasonToken(it) }
+            if (!body.contains(",")) {
+                classifyToken(body, sourceNote, addedAt, entries, prefixes, regexes, inline ?: inherited)
+                continue
+            }
+            val cols = BlocklistCsv.parseLine(body).map { it.trim() }
             if (cols.isEmpty()) continue
             if (cols[0].equals("number", ignoreCase = true)) continue
             val numberRaw = cols[0]
             if (numberRaw.isEmpty()) continue
-            val category = BlocklistCsv.slug(cols.getOrNull(1)?.ifBlank { "remote" } ?: "remote")
+            val category = inline
+                ?: BlocklistCsv.slug(cols.getOrNull(1)?.ifBlank { inherited } ?: inherited).let { slug ->
+                    if (slug == "remote" || slug.isBlank()) inherited else slug
+                }
             val note = cols.getOrNull(2)?.ifBlank { sourceNote } ?: sourceNote
             val whenAdded = cols.getOrNull(3)?.takeIf { it.isNotBlank() } ?: addedAt
             classifyToken(numberRaw, note, whenAdded, entries, prefixes, regexes, category)

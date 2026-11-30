@@ -31,6 +31,8 @@ jobs:
       - name: Verify debug APK
         run: |
           set -euo pipefail
+          version_name="$(sed -n 's/.*versionName = "\([^"]*\)".*/\1/p' app/build.gradle.kts | head -n 1)"
+          version_code="$(sed -n 's/.*versionCode = \([0-9][0-9]*\).*/\1/p' app/build.gradle.kts | head -n 1)"
           build_tools="${ANDROID_SDK_ROOT:-$ANDROID_HOME}/build-tools/35.0.0"
           aapt="${build_tools}/aapt"
           if [ ! -x "${aapt}" ]; then aapt="$(command -v aapt)"; fi
@@ -38,8 +40,8 @@ jobs:
           badging="$("${aapt}" dump badging "${apk}")"
           printf '%s\n' "${badging%%$'\n'*}"
           [[ "${badging}" == *"package: name='my.fenix.callguard' "* ]]
-          [[ "${badging}" == *"versionCode='1'"* ]]
-          [[ "${badging}" == *"versionName='0.1.0'"* ]]
+          [[ "${badging}" == *"versionCode='${version_code}'"* ]]
+          [[ "${badging}" == *"versionName='${version_name}'"* ]]
 
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
@@ -79,6 +81,7 @@ jobs:
         run: ./gradlew assembleRelease --stacktrace
 
       - name: Verify signed release APK
+        id: release
         if: steps.signing.outputs.enabled == 'true'
         run: |
           set -euo pipefail
@@ -87,21 +90,24 @@ jobs:
           aapt="${build_tools}/aapt"
           if [ ! -x "${apksigner}" ]; then apksigner="$(command -v apksigner)"; fi
           if [ ! -x "${aapt}" ]; then aapt="$(command -v aapt)"; fi
+          version_name="$(sed -n 's/.*versionName = "\([^"]*\)".*/\1/p' app/build.gradle.kts | head -n 1)"
+          version_code="$(sed -n 's/.*versionCode = \([0-9][0-9]*\).*/\1/p' app/build.gradle.kts | head -n 1)"
           apk="app/build/outputs/apk/release/app-release.apk"
           "${apksigner}" verify --print-certs "${apk}"
           badging="$("${aapt}" dump badging "${apk}")"
           printf '%s\n' "${badging%%$'\n'*}"
           [[ "${badging}" == *"package: name='my.fenix.callguard' "* ]]
-          [[ "${badging}" == *"versionCode='1'"* ]]
-          [[ "${badging}" == *"versionName='0.1.0'"* ]]
-          cp "${apk}" "app/build/outputs/apk/release/CallGuard-v0.1.0-release.apk"
+          [[ "${badging}" == *"versionCode='${version_code}'"* ]]
+          [[ "${badging}" == *"versionName='${version_name}'"* ]]
+          cp "${apk}" "app/build/outputs/apk/release/CallGuard-v${version_name}-release.apk"
+          echo "version_name=${version_name}" >> "${GITHUB_OUTPUT}"
 
       - name: Upload signed release APK
         if: steps.signing.outputs.enabled == 'true'
         uses: actions/upload-artifact@v4
         with:
-          name: CallGuard-v0.1.0-release
-          path: app/build/outputs/apk/release/CallGuard-v0.1.0-release.apk
+          name: CallGuard-v${{ steps.release.outputs.version_name }}-release
+          path: app/build/outputs/apk/release/CallGuard-v${{ steps.release.outputs.version_name }}-release.apk
           if-no-files-found: error
 
       - name: Remove temporary keystore

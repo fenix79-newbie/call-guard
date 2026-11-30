@@ -6,7 +6,10 @@ import com.callguard.domain.AppLanguage
 import com.callguard.domain.BlockMode
 import com.callguard.domain.BlocklistCsv
 import com.callguard.domain.BlocklistEntry
+import com.callguard.domain.BlocklistMeta
 import com.callguard.domain.BlocklistStore
+import com.callguard.domain.BlocklistTxt
+import com.callguard.domain.EmergencyNumbers
 import com.callguard.domain.DecisionAction
 import com.callguard.domain.DecisionReason
 import com.callguard.domain.GithubConfig
@@ -32,6 +35,7 @@ class SettingsStore(private val prefs: SharedPreferences) {
         penipuThreshold = prefs.getInt(KEY_THRESHOLD, 40).coerceIn(0, 100),
         blockMode = blockMode(),
         postCallPromptEnabled = prefs.getBoolean(KEY_PROMPT, true),
+        temporaryAllowUntilMillis = prefs.getLong(KEY_TEMP_ALLOW, 0L),
     )
 
     fun blockMode(): BlockMode = when (prefs.getString(KEY_MODE, null)) {
@@ -48,6 +52,8 @@ class SettingsStore(private val prefs: SharedPreferences) {
     fun setThreshold(value: Int) = prefs.edit().putInt(KEY_THRESHOLD, value.coerceIn(0, 100)).apply()
     fun setBlockMode(mode: BlockMode) = prefs.edit().putString(KEY_MODE, mode.name).apply()
     fun setPostCallPrompt(value: Boolean) = prefs.edit().putBoolean(KEY_PROMPT, value).apply()
+
+    fun setTemporaryAllowUntil(millis: Long) = prefs.edit().putLong(KEY_TEMP_ALLOW, millis).apply()
 
     fun penipuTtlMillis(): Long = prefs.getInt(KEY_TTL_HOURS, 24).coerceIn(1, 24 * 30).toLong() * 60L * 60L * 1000L
 
@@ -75,7 +81,7 @@ class SettingsStore(private val prefs: SharedPreferences) {
         owner = prefs.getString(KEY_OWNER, null)?.ifBlank { null } ?: "fenix79-newbie",
         repo = prefs.getString(KEY_REPO, null)?.ifBlank { null } ?: "call-guard",
         branch = prefs.getString(KEY_BRANCH, null)?.ifBlank { null } ?: "main",
-        path = prefs.getString(KEY_PATH, null)?.ifBlank { null } ?: "rules/my-blocklist.csv",
+        path = githubPath(),
         token = token,
     )
 
@@ -105,6 +111,32 @@ class SettingsStore(private val prefs: SharedPreferences) {
     fun lastSyncStatus(): String? = prefs.getString(KEY_SYNC_STATUS, null)
     fun lastSyncAt(): Long = prefs.getLong(KEY_SYNC_AT, 0L)
 
+    fun allowlist(): Set<String> = jsonStringList(prefs.getString(KEY_ALLOW, null)).toSet()
+
+    fun setAllowlist(values: Set<String>) = prefs.edit().putString(KEY_ALLOW, JsonMini.encode(values.sorted())).apply()
+
+    fun workerUrl(): String = prefs.getString(KEY_WORKER, null).orEmpty()
+
+    fun setWorkerUrl(url: String) = prefs.edit().putString(KEY_WORKER, url.trim()).apply()
+
+    fun installId(): String {
+        val existing = prefs.getString(KEY_INSTALL, null)
+        if (!existing.isNullOrBlank()) return existing
+        val created = java.util.UUID.randomUUID().toString()
+        prefs.edit().putString(KEY_INSTALL, created).apply()
+        return created
+    }
+
+    fun lastUpdateCheckAt(): Long = prefs.getLong(KEY_UPDATE_AT, 0L)
+
+    fun setLastUpdateCheckAt(millis: Long) = prefs.edit().putLong(KEY_UPDATE_AT, millis).apply()
+
+    private fun githubPath(): String {
+        val stored = prefs.getString(KEY_PATH, null)?.ifBlank { null }
+        if (stored == null || stored == LEGACY_PATH) return "rules/blocklist.txt"
+        return stored
+    }
+
     private fun jsonStringList(raw: String?): List<String> {
         if (raw.isNullOrBlank()) return emptyList()
         val parsed = JsonMini.parse(raw) as? List<*> ?: return emptyList()
@@ -132,6 +164,12 @@ class SettingsStore(private val prefs: SharedPreferences) {
         private const val KEY_PATH = "github_path"
         private const val KEY_SYNC_STATUS = "sync_status"
         private const val KEY_SYNC_AT = "sync_at"
+        private const val KEY_TEMP_ALLOW = "temporary_allow_until"
+        private const val KEY_ALLOW = "allowlist"
+        private const val KEY_WORKER = "worker_url"
+        private const val KEY_INSTALL = "install_id"
+        private const val KEY_UPDATE_AT = "update_check_at"
+        private const val LEGACY_PATH = "rules/my-blocklist.csv"
     }
 }
 
@@ -163,17 +201,33 @@ class FileBlocklistStore(
         }.apply()
     }
 
+    private val meta = File(file.parentFile, "blocklist-meta.json")
+    private val legacyCsv = File(file.parentFile, "blocklist.csv")
+
     private fun read(): List<BlocklistEntry> {
+        if (!file.exists() && legacyCsv.exists()) {
+            val migrated = BlocklistCsv.parse(legacyCsv.readText())
+            write(migrated)
+            legacyCsv.delete()
+        }
         if (!file.exists()) return emptyList()
-        return BlocklistCsv.parse(file.readText())
+        val parsed = BlocklistTxt.parse(file.readText())
+        if (!meta.exists()) return parsed
+        return BlocklistMeta.overlay(parsed, meta.readText())
     }
 
     private fun write(entries: List<BlocklistEntry>) {
         file.parentFile?.mkdirs()
-        val tmp = File(file.parentFile, file.name + ".tmp")
-        tmp.writeText(BlocklistCsv.render(entries))
-        if (!tmp.renameTo(file)) {
-            file.writeText(tmp.readText())
+        val kept = entries.filterNot { EmergencyNumbers.isProtectedNumber(it.number) }
+        writeAtomic(meta, BlocklistMeta.encode(kept))
+        writeAtomic(file, BlocklistTxt.renderSanitized(kept))
+    }
+
+    private fun writeAtomic(target: File, text: String) {
+        val tmp = File(target.parentFile, target.name + ".tmp")
+        tmp.writeText(text)
+        if (!tmp.renameTo(target)) {
+            target.writeText(tmp.readText())
             tmp.delete()
         }
     }

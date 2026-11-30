@@ -1,0 +1,4 @@
+# CallGuard blocklist
+# Numbers are E.164. Lines starting with # or ! are comments.
+# A category header applies until the next header: # [scam]
+# Inline reasons are also accepted: +60123456789 # scam

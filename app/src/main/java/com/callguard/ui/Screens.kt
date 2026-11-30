@@ -12,17 +12,20 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Rule
+import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -46,6 +49,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -75,8 +79,8 @@ fun CallGuardScaffold(state: UiState, vm: AppViewModel) {
                 NavigationBarItem(
                     selected = tab == 1,
                     onClick = { tab = 1 },
-                    icon = { Icon(Icons.AutoMirrored.Filled.Rule, contentDescription = stringResource(R.string.tab_rules)) },
-                    label = { Text(stringResource(R.string.tab_rules)) },
+                    icon = { Icon(Icons.Filled.Block, contentDescription = stringResource(R.string.tab_local)) },
+                    label = { Text(stringResource(R.string.tab_local)) },
                 )
                 NavigationBarItem(
                     selected = tab == 2,
@@ -92,7 +96,23 @@ fun CallGuardScaffold(state: UiState, vm: AppViewModel) {
                 )
             }
         },
-    ) { padding ->
+        ) { padding ->
+        val offer = state.updateOffer
+        if (offer != null) {
+            AlertDialog(
+                onDismissRequest = vm::dismissUpdate,
+                title = { Text(stringResource(R.string.update_title, offer.tag)) },
+                text = { Text(offer.notes.ifBlank { stringResource(R.string.update_notes_empty) }) },
+                confirmButton = {
+                    Button(onClick = vm::downloadUpdate, enabled = !state.busy) {
+                        Text(stringResource(R.string.update_download))
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = vm::dismissUpdate) { Text(stringResource(R.string.update_later)) }
+                },
+            )
+        }
         Column(Modifier.fillMaxSize().padding(padding)) {
             if (state.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
             BannerCard(state, vm)
@@ -125,6 +145,10 @@ private fun BannerCard(state: UiState, vm: AppViewModel) {
         BannerKind.BAD_URL -> stringResource(R.string.banner_bad_url)
         BannerKind.BAD_PREFIX -> stringResource(R.string.banner_bad_prefix)
         BannerKind.BAD_REGEX -> stringResource(R.string.banner_bad_regex)
+        BannerKind.EMERGENCY -> stringResource(R.string.banner_emergency)
+        BannerKind.COMMUNITY -> stringResource(R.string.banner_community, banner.arg)
+        BannerKind.UP_TO_DATE -> stringResource(R.string.banner_up_to_date)
+        BannerKind.NO_UPDATE -> stringResource(R.string.banner_no_update)
     }
     Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
         Row(Modifier.padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -136,53 +160,30 @@ private fun BannerCard(state: UiState, vm: AppViewModel) {
 
 @Composable
 fun HomeScreen(state: UiState, vm: AppViewModel) {
-    val context = LocalContext.current
-    val permissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
-        vm.refresh()
-    }
-    val role = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
-        vm.refresh()
-        val missing = missingPermissions(context)
-        if (missing.isNotEmpty()) permissions.launch(missing)
-    }
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         item {
-            Text(stringResource(R.string.home_title), style = MaterialTheme.typography.headlineMedium)
-            Text(stringResource(R.string.home_subtitle), style = MaterialTheme.typography.bodyMedium)
-        }
-        item {
-            Card(Modifier.fillMaxWidth()) {
-                Row(
-                    Modifier.padding(16.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(stringResource(R.string.screening_switch), Modifier.weight(1f))
-                    Switch(checked = state.screeningEnabled, onCheckedChange = vm::setScreening)
-                }
+            Column(
+                Modifier.fillMaxWidth().padding(vertical = 28.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Switch(
+                    checked = state.screeningEnabled,
+                    onCheckedChange = vm::setScreening,
+                    modifier = Modifier.scale(1.8f),
+                )
+                Spacer(Modifier.height(20.dp))
+                Text(
+                    if (state.screeningEnabled) stringResource(R.string.status_on) else stringResource(R.string.status_off),
+                    style = MaterialTheme.typography.headlineSmall,
+                )
             }
         }
-        item {
-            Card(Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(if (state.roleHeld) stringResource(R.string.role_held) else stringResource(R.string.role_missing))
-                    PermRow(stringResource(R.string.perm_contacts), state.contactsGranted)
-                    PermRow(stringResource(R.string.perm_phone), state.phoneGranted)
-                    PermRow(stringResource(R.string.perm_notifications), state.notificationsGranted)
-                    Button(onClick = {
-                        val manager = context.getSystemService(RoleManager::class.java)
-                        if (manager != null && !manager.isRoleHeld(RoleManager.ROLE_CALL_SCREENING)) {
-                            role.launch(manager.createRequestRoleIntent(RoleManager.ROLE_CALL_SCREENING))
-                        } else {
-                            val missing = missingPermissions(context)
-                            if (missing.isNotEmpty()) permissions.launch(missing)
-                        }
-                    }) { Text(stringResource(R.string.request_role)) }
-                }
-            }
+        if (!permissionsReady(state)) {
+            item { PermissionCard(state, vm) }
         }
         item { Text(stringResource(R.string.recent_title), style = MaterialTheme.typography.titleMedium) }
         if (state.history.isEmpty()) {
@@ -199,8 +200,44 @@ fun HomeScreen(state: UiState, vm: AppViewModel) {
                     }
                     Text("$action · ${reasonLabel(entry.reason)}")
                     Text(formatTime(entry.atMillis), style = MaterialTheme.typography.bodySmall)
+                    val number = entry.number
+                    if (entry.action == DecisionAction.BLOCK && number != null) {
+                        TextButton(onClick = { vm.allowBlocked(number) }) {
+                            Text(stringResource(R.string.false_positive))
+                        }
+                    }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun PermissionCard(state: UiState, vm: AppViewModel) {
+    val context = LocalContext.current
+    val permissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        vm.refresh()
+    }
+    val role = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        vm.refresh()
+        val missing = missingPermissions(context)
+        if (missing.isNotEmpty()) permissions.launch(missing)
+    }
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(if (state.roleHeld) stringResource(R.string.role_held) else stringResource(R.string.role_missing))
+            PermRow(stringResource(R.string.perm_contacts), state.contactsGranted)
+            PermRow(stringResource(R.string.perm_phone), state.phoneGranted)
+            PermRow(stringResource(R.string.perm_notifications), state.notificationsGranted)
+            Button(onClick = {
+                val manager = context.getSystemService(RoleManager::class.java)
+                if (manager != null && !manager.isRoleHeld(RoleManager.ROLE_CALL_SCREENING)) {
+                    role.launch(manager.createRequestRoleIntent(RoleManager.ROLE_CALL_SCREENING))
+                } else {
+                    val missing = missingPermissions(context)
+                    if (missing.isNotEmpty()) permissions.launch(missing)
+                }
+            }) { Text(stringResource(R.string.request_role)) }
         }
     }
 }
@@ -219,14 +256,13 @@ fun RulesScreen(state: UiState, vm: AppViewModel) {
     var number by rememberSaveable { mutableStateOf("") }
     var note by rememberSaveable { mutableStateOf("") }
     var category by rememberSaveable { mutableStateOf("telemarketer") }
-    var prefix by rememberSaveable { mutableStateOf("") }
-    var regex by rememberSaveable { mutableStateOf("") }
+    var allow by rememberSaveable { mutableStateOf("") }
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        item { Text(stringResource(R.string.rules_blocklist), style = MaterialTheme.typography.titleLarge) }
+        item { Text(stringResource(R.string.tab_local), style = MaterialTheme.typography.titleLarge) }
         item {
             OutlinedTextField(
                 value = number,
@@ -248,6 +284,7 @@ fun RulesScreen(state: UiState, vm: AppViewModel) {
                     category = "telemarketer"
                 }
                 CategoryChip("spam", category, stringResource(R.string.category_spam)) { category = "spam" }
+                CategoryChip("other", category, stringResource(R.string.category_other)) { category = "other" }
             }
             Button(onClick = {
                 vm.addNumber(number, category, note)
@@ -271,6 +308,69 @@ fun RulesScreen(state: UiState, vm: AppViewModel) {
                 }
             }
         }
+        item {
+            val remaining = ((state.temporaryAllowUntil - System.currentTimeMillis()) / 60000L).toInt()
+            if (remaining > 0) {
+                Text(stringResource(R.string.temp_allow_active, remaining))
+                TextButton(onClick = vm::clearTemporaryAllow) { Text(stringResource(R.string.temp_allow_clear)) }
+            } else {
+                Button(onClick = vm::temporaryAllowOneHour) { Text(stringResource(R.string.temp_allow)) }
+            }
+        }
+        item { Text(stringResource(R.string.allowlist_title), style = MaterialTheme.typography.titleMedium) }
+        item {
+            OutlinedTextField(
+                value = allow,
+                onValueChange = { allow = it },
+                label = { Text(stringResource(R.string.rules_number)) },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+            )
+            Button(onClick = {
+                vm.addAllow(allow)
+                allow = ""
+            }) { Text(stringResource(R.string.allowlist_add)) }
+        }
+        if (state.allowlist.isEmpty()) {
+            item { Text(stringResource(R.string.allowlist_empty)) }
+        }
+        items(state.allowlist, key = { "a-$it" }) { item ->
+            DeletableRow(item) { vm.removeAllow(item) }
+        }
+    }
+}
+
+@Composable
+private fun CategoryChip(value: String, selected: String, label: String, onClick: () -> Unit) {
+    FilterChip(selected = selected == value, onClick = onClick, label = { Text(label) })
+}
+
+@Composable
+private fun DeletableRow(label: String, onDelete: () -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(label, Modifier.weight(1f))
+        IconButton(onClick = onDelete) {
+            Icon(Icons.Filled.Delete, contentDescription = stringResource(R.string.delete))
+        }
+    }
+}
+
+@Composable
+fun SyncScreen(state: UiState, vm: AppViewModel) {
+    var url by rememberSaveable { mutableStateOf("") }
+    var prefix by rememberSaveable { mutableStateOf("") }
+    var regex by rememberSaveable { mutableStateOf("") }
+    var worker by rememberSaveable(state.workerUrl) { mutableStateOf(state.workerUrl) }
+    var owner by rememberSaveable(state.githubOwner) { mutableStateOf(state.githubOwner) }
+    var repo by rememberSaveable(state.githubRepo) { mutableStateOf(state.githubRepo) }
+    var branch by rememberSaveable(state.githubBranch) { mutableStateOf(state.githubBranch) }
+    var path by rememberSaveable(state.githubPath) { mutableStateOf(state.githubPath) }
+    var token by rememberSaveable { mutableStateOf("") }
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
         item {
             Text(stringResource(R.string.rules_prefix), style = MaterialTheme.typography.titleMedium)
             OutlinedTextField(
@@ -309,37 +409,6 @@ fun RulesScreen(state: UiState, vm: AppViewModel) {
             SwitchRow(stringResource(R.string.toggle_hidden), state.blockHidden, vm::setBlockHidden)
             SwitchRow(stringResource(R.string.toggle_international), state.blockInternational, vm::setBlockInternational)
         }
-    }
-}
-
-@Composable
-private fun CategoryChip(value: String, selected: String, label: String, onClick: () -> Unit) {
-    FilterChip(selected = selected == value, onClick = onClick, label = { Text(label) })
-}
-
-@Composable
-private fun DeletableRow(label: String, onDelete: () -> Unit) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Text(label, Modifier.weight(1f))
-        IconButton(onClick = onDelete) {
-            Icon(Icons.Filled.Delete, contentDescription = stringResource(R.string.delete))
-        }
-    }
-}
-
-@Composable
-fun SyncScreen(state: UiState, vm: AppViewModel) {
-    var url by rememberSaveable { mutableStateOf("") }
-    var owner by rememberSaveable(state.githubOwner) { mutableStateOf(state.githubOwner) }
-    var repo by rememberSaveable(state.githubRepo) { mutableStateOf(state.githubRepo) }
-    var branch by rememberSaveable(state.githubBranch) { mutableStateOf(state.githubBranch) }
-    var path by rememberSaveable(state.githubPath) { mutableStateOf(state.githubPath) }
-    var token by rememberSaveable { mutableStateOf("") }
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
         item {
             Text(stringResource(R.string.sync_subscriptions), style = MaterialTheme.typography.titleLarge)
             Text(stringResource(R.string.sync_subscriptions_help))
@@ -417,6 +486,18 @@ fun SyncScreen(state: UiState, vm: AppViewModel) {
                 modifier = Modifier.fillMaxWidth(),
             ) { Text(stringResource(R.string.sync_pull)) }
         }
+        item {
+            Text(stringResource(R.string.worker_title), style = MaterialTheme.typography.titleLarge)
+            Text(stringResource(R.string.worker_help))
+            OutlinedTextField(
+                value = worker,
+                onValueChange = { worker = it },
+                label = { Text(stringResource(R.string.worker_url)) },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+            )
+            Button(onClick = { vm.saveWorkerUrl(worker) }) { Text(stringResource(R.string.sync_save_token)) }
+        }
     }
 }
 
@@ -481,6 +562,16 @@ fun SettingsScreen(state: UiState, vm: AppViewModel) {
             )
         }
         item {
+            Text(stringResource(R.string.settings_permissions), style = MaterialTheme.typography.titleLarge)
+            PermissionCard(state, vm)
+        }
+        item { SimulatorCard(state, vm) }
+        item {
+            Button(onClick = vm::checkForUpdate, enabled = !state.busy, modifier = Modifier.fillMaxWidth()) {
+                Text(stringResource(R.string.check_update))
+            }
+        }
+        item {
             Text(stringResource(R.string.settings_language), style = MaterialTheme.typography.titleLarge)
             ModeRow(stringResource(R.string.lang_zh), state.language == AppLanguage.ZH) { vm.setLanguage(AppLanguage.ZH) }
             ModeRow(stringResource(R.string.lang_en), state.language == AppLanguage.EN) { vm.setLanguage(AppLanguage.EN) }
@@ -508,8 +599,39 @@ private fun ModeRow(label: String, selected: Boolean, onClick: () -> Unit) {
 }
 
 @Composable
+private fun SimulatorCard(state: UiState, vm: AppViewModel) {
+    var raw by rememberSaveable { mutableStateOf("") }
+    Text(stringResource(R.string.simulator_title), style = MaterialTheme.typography.titleLarge)
+    OutlinedTextField(
+        value = raw,
+        onValueChange = { raw = it },
+        label = { Text(stringResource(R.string.simulator_hint)) },
+        modifier = Modifier.fillMaxWidth(),
+        singleLine = true,
+    )
+    Button(onClick = { vm.simulate(raw) }, enabled = !state.busy) {
+        Text(stringResource(R.string.simulator_run))
+    }
+    val result = state.simulation
+    if (result != null) {
+        val action = if (result.action == DecisionAction.BLOCK) {
+            stringResource(R.string.action_block)
+        } else {
+            stringResource(R.string.action_allow)
+        }
+        Text(stringResource(R.string.simulator_result, action, reasonLabel(result.reason)))
+        val matched = result.matched
+        if (!matched.isNullOrBlank()) Text(matched, style = MaterialTheme.typography.bodySmall)
+        result.number?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+    }
+}
+
+@Composable
 private fun reasonLabel(reason: DecisionReason): String = when (reason) {
     DecisionReason.SCREENING_DISABLED -> stringResource(R.string.reason_screening_disabled)
+    DecisionReason.EMERGENCY -> stringResource(R.string.reason_emergency)
+    DecisionReason.ALLOWLIST -> stringResource(R.string.reason_allowlist)
+    DecisionReason.TEMPORARY_ALLOW -> stringResource(R.string.reason_temporary)
     DecisionReason.CONTACT_WHITELIST -> stringResource(R.string.reason_contact)
     DecisionReason.REPEATED_CALL -> stringResource(R.string.reason_repeated)
     DecisionReason.LOCAL_BLOCKLIST -> stringResource(R.string.reason_local)
@@ -532,6 +654,10 @@ private fun categoryLabel(category: String): String = when (category) {
 
 private fun formatTime(millis: Long): String {
     return SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(Date(millis))
+}
+
+private fun permissionsReady(state: UiState): Boolean {
+    return state.roleHeld && state.contactsGranted && state.phoneGranted && state.notificationsGranted
 }
 
 private fun missingPermissions(context: Context): Array<String> {

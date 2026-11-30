@@ -7,6 +7,7 @@ data class BlocklistEntry(
     val category: String,
     val note: String,
     val addedAt: String,
+    val source: String = "user",
 )
 
 object BlocklistCsv {
@@ -154,5 +155,5 @@ object BlocklistCsv {
     }
 
     private const val NOTE_MAX = 200
-    private const val EPOCH = "1970-01-01T00:00:00Z"
+    internal const val EPOCH = "1970-01-01T00:00:00Z"
 }

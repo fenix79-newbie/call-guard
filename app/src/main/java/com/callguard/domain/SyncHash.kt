@@ -1,17 +1,11 @@
 package com.callguard.domain
 
-import java.security.MessageDigest
-
 object SyncHash {
-    fun of(entries: List<BlocklistEntry>): String {
-        val csv = BlocklistCsv.render(entries)
-        val digest = MessageDigest.getInstance("SHA-256").digest(csv.toByteArray(Charsets.UTF_8))
-        return digest.joinToString("") { "%02x".format(it) }
-    }
+    fun of(entries: List<BlocklistEntry>): String = Digests.sha256(BlocklistTxt.renderSanitized(entries))
 
     /**
      * An empty list that has never been synced is clean.
-     * Any later edit changes the canonical CSV hash and becomes dirty.
+     * Any later edit of the sanitized upload text becomes dirty. Private notes do not.
      */
     fun isDirty(entries: List<BlocklistEntry>, lastSyncedHash: String?): Boolean {
         if (lastSyncedHash == null) return entries.isNotEmpty()

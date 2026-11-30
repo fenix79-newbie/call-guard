@@ -8,24 +8,36 @@ import android.os.Build
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.callguard.BuildConfig
 import com.callguard.CallGuardApp
 import com.callguard.data.Subscription
 import com.callguard.domain.AppLanguage
 import com.callguard.domain.BlockMode
-import com.callguard.domain.BlocklistCsv
 import com.callguard.domain.BlocklistEntry
+import com.callguard.domain.ClientHash
+import com.callguard.domain.CommunityReports
+import com.callguard.domain.DecisionAction
+import com.callguard.domain.DecisionReason
+import com.callguard.domain.EmergencyNumbers
 import com.callguard.domain.HistoryEntry
 import com.callguard.domain.IsoTimes
 import com.callguard.domain.PhoneNormalizer
 import com.callguard.domain.PrefixMatcher
+import com.callguard.domain.ReportReasons
 import com.callguard.domain.RuleUrls
+import com.callguard.domain.Sources
 import com.callguard.domain.SyncHash
 import com.callguard.domain.SyncOutcome
+import com.callguard.domain.UploadPolicy
+import com.callguard.domain.UtcDates
+import com.callguard.domain.isNewerRelease
+import com.callguard.screening.ContactsLookup
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 
 enum class BannerKind {
     SKIPPED,
@@ -41,9 +53,29 @@ enum class BannerKind {
     BAD_URL,
     BAD_PREFIX,
     BAD_REGEX,
+    EMERGENCY,
+    COMMUNITY,
+    UP_TO_DATE,
+    NO_UPDATE,
 }
 
 data class Banner(val kind: BannerKind, val arg: Int = 0, val extra: Int = 0, val detail: String = "")
+
+data class UpdateOffer(
+    val tag: String,
+    val notes: String,
+    val apkName: String,
+    val url: String,
+)
+
+private data class UpdateFetch(val banner: Banner?, val offer: UpdateOffer?)
+
+data class SimulationUi(
+    val number: String?,
+    val action: DecisionAction,
+    val reason: DecisionReason,
+    val matched: String?,
+)
 
 data class UiState(
     val screeningEnabled: Boolean = true,
@@ -61,7 +93,12 @@ data class UiState(
     val githubOwner: String = "fenix79-newbie",
     val githubRepo: String = "call-guard",
     val githubBranch: String = "main",
-    val githubPath: String = "rules/my-blocklist.csv",
+    val githubPath: String = "rules/blocklist.txt",
+    val allowlist: List<String> = emptyList(),
+    val temporaryAllowUntil: Long = 0L,
+    val workerUrl: String = "",
+    val updateOffer: UpdateOffer? = null,
+    val simulation: SimulationUi? = null,
     val githubTokenSet: Boolean = false,
     val dirty: Boolean = false,
     val lastSyncStatus: String? = null,
@@ -83,14 +120,23 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val _state = MutableStateFlow(UiState())
     val state: StateFlow<UiState> = _state
 
+    private var updateCheckRunning = false
+
     init {
         refresh()
+    }
+
+    fun onResume() {
+        refresh()
+        maybeCheckForUpdate()
     }
 
     fun refresh() {
         val settings = graph.settings.current()
         val github = graph.settings.githubConfig("")
         val entries = graph.blocklist.snapshot()
+        val uploadable = UploadPolicy.forPrivateSync(entries) { ContactsLookup.isKnown(getApplication(), it) }
+        val previous = _state.value
         _state.value = UiState(
             screeningEnabled = settings.screeningEnabled,
             roleHeld = roleHeld(),
@@ -112,8 +158,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             githubRepo = github.repo,
             githubBranch = github.branch,
             githubPath = github.path,
+            allowlist = graph.settings.allowlist().sorted(),
+            temporaryAllowUntil = settings.temporaryAllowUntilMillis,
+            workerUrl = graph.settings.workerUrl(),
+            updateOffer = previous.updateOffer,
+            simulation = previous.simulation,
             githubTokenSet = !graph.secrets.githubToken().isNullOrBlank(),
-            dirty = SyncHash.isDirty(entries, graph.blocklist.lastSyncedHash()),
+            dirty = SyncHash.isDirty(uploadable, graph.blocklist.lastSyncedHash()),
             lastSyncStatus = graph.settings.lastSyncStatus(),
             lastSyncAt = graph.settings.lastSyncAt(),
             blockMode = settings.blockMode,
@@ -124,8 +175,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             penipuKeySet = !graph.secrets.penipuKey().isNullOrBlank(),
             penipuThreshold = settings.penipuThreshold,
             language = graph.settings.language(),
-            busy = _state.value.busy,
-            banner = _state.value.banner,
+            busy = previous.busy,
+            banner = previous.banner,
         )
         graph.callWatcher.start()
     }
@@ -147,19 +198,61 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun addNumber(raw: String, category: String, note: String) {
+        if (EmergencyNumbers.isProtectedNumber(raw)) {
+            banner(Banner(BannerKind.EMERGENCY))
+            return
+        }
         val number = PhoneNormalizer.normalize(raw).e164OrNull
-        if (number == null) {
+        if (number == null || EmergencyNumbers.isProtectedNumber(number)) {
             banner(Banner(BannerKind.BAD_NUMBER))
             return
         }
         graph.blocklist.upsert(
             BlocklistEntry(
                 number = number,
-                category = BlocklistCsv.slug(category),
+                category = ReportReasons.normalize(category),
                 note = note.trim().take(200),
                 addedAt = IsoTimes.format(System.currentTimeMillis()),
+                source = Sources.USER,
             ),
         )
+        refresh()
+    }
+
+    fun allowBlocked(number: String) {
+        val normalized = PhoneNormalizer.normalize(number).e164OrNull ?: return
+        graph.blocklist.remove(normalized)
+        graph.settings.setAllowlist(graph.settings.allowlist() + normalized)
+        refresh()
+    }
+
+    fun addAllow(raw: String) {
+        val number = PhoneNormalizer.normalize(raw).e164OrNull
+            ?: EmergencyNumbers.lookupKey(PhoneNormalizer.normalize(raw))
+        if (number == null) {
+            banner(Banner(BannerKind.BAD_NUMBER))
+            return
+        }
+        graph.settings.setAllowlist(graph.settings.allowlist() + number)
+        refresh()
+    }
+
+    fun removeAllow(number: String) = update { graph.settings.setAllowlist(graph.settings.allowlist() - number) }
+
+    fun temporaryAllowOneHour() = update {
+        graph.settings.setTemporaryAllowUntil(System.currentTimeMillis() + 60L * 60L * 1000L)
+    }
+
+    fun clearTemporaryAllow() = update { graph.settings.setTemporaryAllowUntil(0L) }
+
+    fun saveWorkerUrl(url: String) {
+        val trimmed = url.trim()
+        if (trimmed.isNotEmpty() && !RuleUrls.isAllowed(trimmed)) {
+            banner(Banner(BannerKind.BAD_URL))
+            return
+        }
+        graph.settings.setWorkerUrl(trimmed)
+        banner(Banner(BannerKind.SAVED))
         refresh()
     }
 
@@ -246,7 +339,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         graph.settings.saveGithub(owner, repo, branch, path)
         val outcome = graph.github.syncUp()
         graph.settings.recordSync(outcome)
-        bannerFor(outcome)
+        val sent = runCatching { pushCommunity() }.getOrDefault(0)
+        if (sent > 0 && (outcome is SyncOutcome.SkippedUnchanged || outcome is SyncOutcome.Pulled)) {
+            Banner(BannerKind.COMMUNITY, sent)
+        } else {
+            bannerFor(outcome)
+        }
     }
 
     fun pull(owner: String, repo: String, branch: String, path: String) = launchIo {
@@ -258,6 +356,118 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun dismissBanner() {
         _state.value = _state.value.copy(banner = null)
+    }
+
+    fun dismissUpdate() {
+        _state.value = _state.value.copy(updateOffer = null)
+    }
+
+    fun checkForUpdate() = checkForUpdate(manual = true)
+
+    fun downloadUpdate() {
+        val offer = _state.value.updateOffer ?: return
+        viewModelScope.launch {
+            _state.value = _state.value.copy(busy = true)
+            val installed = try {
+                val file = withContext(Dispatchers.IO) {
+                    val safe = offer.apkName.substringAfterLast('/').ifBlank { "CallGuard-update.apk" }
+                        .replace(Regex("[^A-Za-z0-9._-]"), "_")
+                    val dest = File(getApplication<Application>().cacheDir, "updates/$safe")
+                    graph.releases.download(offer.url, graph.secrets.githubToken().orEmpty(), dest)
+                    dest
+                }
+                UpdateInstaller.install(getApplication(), file)
+                true
+            } catch (_: Exception) {
+                false
+            }
+            _state.value = _state.value.copy(
+                busy = false,
+                banner = if (installed) null else Banner(BannerKind.NETWORK),
+            )
+            refresh()
+        }
+    }
+
+    fun simulate(raw: String) {
+        viewModelScope.launch {
+            _state.value = _state.value.copy(busy = true)
+            val decision = try {
+                withContext(Dispatchers.IO) {
+                    graph.pipeline.simulate(
+                        raw = raw,
+                        isContact = false,
+                        nowMillis = System.currentTimeMillis(),
+                        readContactsGranted = granted(Manifest.permission.READ_CONTACTS),
+                    )
+                }
+            } catch (_: Exception) {
+                _state.value = _state.value.copy(busy = false, banner = Banner(BannerKind.NETWORK))
+                return@launch
+            }
+            _state.value = _state.value.copy(
+                busy = false,
+                simulation = SimulationUi(
+                    number = decision.normalizedNumber,
+                    action = decision.action,
+                    reason = decision.reason,
+                    matched = decision.matchedRule,
+                ),
+            )
+        }
+    }
+
+    private fun maybeCheckForUpdate() {
+        val now = System.currentTimeMillis()
+        if (now - graph.settings.lastUpdateCheckAt() < UPDATE_INTERVAL_MS) return
+        checkForUpdate(manual = false)
+    }
+
+    private fun checkForUpdate(manual: Boolean) {
+        if (updateCheckRunning) return
+        updateCheckRunning = true
+        viewModelScope.launch {
+            val result = try {
+                withContext(Dispatchers.IO) { fetchUpdate(manual) }
+            } catch (_: Exception) {
+                UpdateFetch(banner = if (manual) Banner(BannerKind.NETWORK) else null, offer = _state.value.updateOffer)
+            }
+            updateCheckRunning = false
+            _state.value = _state.value.copy(updateOffer = result.offer, banner = result.banner ?: _state.value.banner)
+            refresh()
+        }
+    }
+
+    private fun fetchUpdate(manual: Boolean): UpdateFetch {
+        graph.settings.setLastUpdateCheckAt(System.currentTimeMillis())
+        val token = graph.secrets.githubToken().orEmpty()
+        val github = graph.settings.githubConfig(token)
+        val release = graph.releases.latest(github.owner, github.repo, token)
+        if (release == null) {
+            return UpdateFetch(if (manual) Banner(BannerKind.NO_UPDATE) else null, null)
+        }
+        if (!isNewerRelease(release.tag, BuildConfig.VERSION_NAME)) {
+            return UpdateFetch(if (manual) Banner(BannerKind.UP_TO_DATE) else null, null)
+        }
+        val url = if (token.isNotBlank()) {
+            release.assetApiUrl ?: release.browserUrl
+        } else {
+            release.browserUrl ?: release.assetApiUrl
+        }
+        if (url == null) return UpdateFetch(if (manual) Banner(BannerKind.NO_UPDATE) else null, null)
+        return UpdateFetch(null, UpdateOffer(release.tag, release.notes, release.apkName, url))
+    }
+
+    private fun pushCommunity(): Int {
+        val url = graph.settings.workerUrl()
+        if (url.isBlank()) return 0
+        val reports = CommunityReports.build(
+            entries = graph.blocklist.snapshot(),
+            inContacts = { ContactsLookup.isKnown(getApplication(), it) },
+            clientHash = ClientHash.of(graph.settings.installId()),
+            date = UtcDates.day(System.currentTimeMillis()),
+        )
+        return graph.community.post(url, reports)
     }
 
     private fun launchIo(block: suspend () -> Banner) {
@@ -301,5 +511,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             "network" -> Banner(BannerKind.NETWORK)
             else -> Banner(BannerKind.FAILED, detail = outcome.code)
         }
+    }
+
+    private companion object {
+        const val UPDATE_INTERVAL_MS = 24L * 60L * 60L * 1000L
     }
 }
