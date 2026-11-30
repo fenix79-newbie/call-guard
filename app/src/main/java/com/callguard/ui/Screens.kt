@@ -12,17 +12,15 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Block
-import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.FilterAlt
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
@@ -36,9 +34,9 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -49,10 +47,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.callguard.R
@@ -67,36 +63,48 @@ import java.util.Locale
 @Composable
 fun CallGuardScaffold(state: UiState, vm: AppViewModel) {
     var tab by rememberSaveable { mutableIntStateOf(0) }
+    val navColors = NavigationBarItemDefaults.colors(
+        selectedIconColor = MaterialTheme.colorScheme.primary,
+        selectedTextColor = MaterialTheme.colorScheme.primary,
+        indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+        unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+        unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
     Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
         bottomBar = {
-            NavigationBar {
+            NavigationBar(containerColor = MaterialTheme.colorScheme.background) {
                 NavigationBarItem(
                     selected = tab == 0,
                     onClick = { tab = 0 },
+                    colors = navColors,
                     icon = { Icon(Icons.Filled.Home, contentDescription = stringResource(R.string.tab_home)) },
                     label = { Text(stringResource(R.string.tab_home)) },
                 )
                 NavigationBarItem(
                     selected = tab == 1,
                     onClick = { tab = 1 },
+                    colors = navColors,
                     icon = { Icon(Icons.Filled.Block, contentDescription = stringResource(R.string.tab_local)) },
                     label = { Text(stringResource(R.string.tab_local)) },
                 )
                 NavigationBarItem(
                     selected = tab == 2,
                     onClick = { tab = 2 },
-                    icon = { Icon(Icons.Filled.CloudSync, contentDescription = stringResource(R.string.tab_sync)) },
+                    colors = navColors,
+                    icon = { Icon(Icons.Filled.FilterAlt, contentDescription = stringResource(R.string.tab_sync)) },
                     label = { Text(stringResource(R.string.tab_sync)) },
                 )
                 NavigationBarItem(
                     selected = tab == 3,
                     onClick = { tab = 3 },
+                    colors = navColors,
                     icon = { Icon(Icons.Filled.Settings, contentDescription = stringResource(R.string.tab_settings)) },
                     label = { Text(stringResource(R.string.tab_settings)) },
                 )
             }
         },
-        ) { padding ->
+    ) { padding ->
         val offer = state.updateOffer
         if (offer != null) {
             AlertDialog(
@@ -120,8 +128,8 @@ fun CallGuardScaffold(state: UiState, vm: AppViewModel) {
                 when (tab) {
                     0 -> HomeScreen(state, vm)
                     1 -> RulesScreen(state, vm)
-                    2 -> SyncScreen(state, vm)
-                    else -> SettingsScreen(state, vm)
+                    2 -> RulesHost(state, vm)
+                    else -> SettingsHost(state, vm)
                 }
             }
         }
@@ -159,61 +167,7 @@ private fun BannerCard(state: UiState, vm: AppViewModel) {
 }
 
 @Composable
-fun HomeScreen(state: UiState, vm: AppViewModel) {
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        item {
-            Column(
-                Modifier.fillMaxWidth().padding(vertical = 28.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                Switch(
-                    checked = state.screeningEnabled,
-                    onCheckedChange = vm::setScreening,
-                    modifier = Modifier.scale(1.8f),
-                )
-                Spacer(Modifier.height(20.dp))
-                Text(
-                    if (state.screeningEnabled) stringResource(R.string.status_on) else stringResource(R.string.status_off),
-                    style = MaterialTheme.typography.headlineSmall,
-                )
-            }
-        }
-        if (!permissionsReady(state)) {
-            item { PermissionCard(state, vm) }
-        }
-        item { Text(stringResource(R.string.recent_title), style = MaterialTheme.typography.titleMedium) }
-        if (state.history.isEmpty()) {
-            item { Text(stringResource(R.string.recent_empty)) }
-        }
-        items(state.history, key = { "${it.atMillis}-${it.reason}-${it.number}" }) { entry ->
-            Card(Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(12.dp)) {
-                    Text(entry.number ?: stringResource(R.string.number_hidden), style = MaterialTheme.typography.titleMedium)
-                    val action = if (entry.action == DecisionAction.BLOCK) {
-                        stringResource(R.string.action_block)
-                    } else {
-                        stringResource(R.string.action_allow)
-                    }
-                    Text("$action · ${reasonLabel(entry.reason)}")
-                    Text(formatTime(entry.atMillis), style = MaterialTheme.typography.bodySmall)
-                    val number = entry.number
-                    if (entry.action == DecisionAction.BLOCK && number != null) {
-                        TextButton(onClick = { vm.allowBlocked(number) }) {
-                            Text(stringResource(R.string.false_positive))
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun PermissionCard(state: UiState, vm: AppViewModel) {
+internal fun PermissionCard(state: UiState, vm: AppViewModel, modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val permissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         vm.refresh()
@@ -223,7 +177,7 @@ private fun PermissionCard(state: UiState, vm: AppViewModel) {
         val missing = missingPermissions(context)
         if (missing.isNotEmpty()) permissions.launch(missing)
     }
-    Card(Modifier.fillMaxWidth()) {
+    Card(modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(if (state.roleHeld) stringResource(R.string.role_held) else stringResource(R.string.role_missing))
             PermRow(stringResource(R.string.perm_contacts), state.contactsGranted)
@@ -346,7 +300,7 @@ private fun CategoryChip(value: String, selected: String, label: String, onClick
 }
 
 @Composable
-private fun DeletableRow(label: String, onDelete: () -> Unit) {
+internal fun DeletableRow(label: String, onDelete: () -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text(label, Modifier.weight(1f))
         IconButton(onClick = onDelete) {
@@ -356,278 +310,7 @@ private fun DeletableRow(label: String, onDelete: () -> Unit) {
 }
 
 @Composable
-fun SyncScreen(state: UiState, vm: AppViewModel) {
-    var url by rememberSaveable { mutableStateOf("") }
-    var prefix by rememberSaveable { mutableStateOf("") }
-    var regex by rememberSaveable { mutableStateOf("") }
-    var worker by rememberSaveable(state.workerUrl) { mutableStateOf(state.workerUrl) }
-    var owner by rememberSaveable(state.githubOwner) { mutableStateOf(state.githubOwner) }
-    var repo by rememberSaveable(state.githubRepo) { mutableStateOf(state.githubRepo) }
-    var branch by rememberSaveable(state.githubBranch) { mutableStateOf(state.githubBranch) }
-    var path by rememberSaveable(state.githubPath) { mutableStateOf(state.githubPath) }
-    var token by rememberSaveable { mutableStateOf("") }
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        item {
-            Text(stringResource(R.string.rules_prefix), style = MaterialTheme.typography.titleMedium)
-            OutlinedTextField(
-                value = prefix,
-                onValueChange = { prefix = it },
-                label = { Text(stringResource(R.string.rules_prefix_hint)) },
-                modifier = Modifier.fillMaxWidth(),
-                singleLine = true,
-            )
-            Button(onClick = {
-                vm.addPrefix(prefix)
-                prefix = ""
-            }) { Text(stringResource(R.string.rules_add_short)) }
-        }
-        items(state.prefixes, key = { "p-$it" }) { item ->
-            DeletableRow(item) { vm.removePrefix(item) }
-        }
-        item {
-            Text(stringResource(R.string.rules_regex), style = MaterialTheme.typography.titleMedium)
-            OutlinedTextField(
-                value = regex,
-                onValueChange = { regex = it },
-                label = { Text(stringResource(R.string.rules_regex_hint)) },
-                modifier = Modifier.fillMaxWidth(),
-                singleLine = true,
-            )
-            Button(onClick = {
-                vm.addRegex(regex)
-                regex = ""
-            }) { Text(stringResource(R.string.rules_add_short)) }
-        }
-        items(state.regexes, key = { "r-$it" }) { item ->
-            DeletableRow(item) { vm.removeRegex(item) }
-        }
-        item {
-            SwitchRow(stringResource(R.string.toggle_hidden), state.blockHidden, vm::setBlockHidden)
-            SwitchRow(stringResource(R.string.toggle_international), state.blockInternational, vm::setBlockInternational)
-        }
-        item {
-            Text(stringResource(R.string.sync_subscriptions), style = MaterialTheme.typography.titleLarge)
-            Text(stringResource(R.string.sync_subscriptions_help))
-            OutlinedTextField(
-                value = url,
-                onValueChange = { url = it },
-                label = { Text(stringResource(R.string.sync_url_hint)) },
-                modifier = Modifier.fillMaxWidth(),
-                singleLine = true,
-            )
-            Button(onClick = {
-                vm.addSubscription(url)
-                url = ""
-            }) { Text(stringResource(R.string.sync_add_url)) }
-        }
-        if (state.subscriptions.isEmpty()) {
-            item { Text(stringResource(R.string.sync_empty)) }
-        }
-        items(state.subscriptions, key = { it.url }) { sub ->
-            Card(Modifier.fillMaxWidth()) {
-                Row(Modifier.padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(sub.url, Modifier.weight(1f))
-                    Switch(checked = sub.enabled, onCheckedChange = { vm.setSubscriptionEnabled(sub.url, it) })
-                    IconButton(onClick = { vm.removeSubscription(sub.url) }) {
-                        Icon(Icons.Filled.Delete, contentDescription = stringResource(R.string.delete))
-                    }
-                }
-            }
-        }
-        item {
-            Button(onClick = vm::refreshSubscriptions, enabled = !state.busy) {
-                Text(stringResource(R.string.sync_refresh))
-            }
-        }
-        item {
-            Text(stringResource(R.string.sync_github), style = MaterialTheme.typography.titleLarge)
-            Text(stringResource(R.string.sync_github_help))
-            Text(
-                if (state.dirty) stringResource(R.string.sync_dirty) else stringResource(R.string.sync_clean),
-                color = MaterialTheme.colorScheme.primary,
-            )
-            Text(stringResource(R.string.sync_last, state.lastSyncStatus ?: stringResource(R.string.sync_never)))
-        }
-        item { Field(owner, { owner = it }, stringResource(R.string.sync_owner)) }
-        item { Field(repo, { repo = it }, stringResource(R.string.sync_repo)) }
-        item { Field(branch, { branch = it }, stringResource(R.string.sync_branch)) }
-        item { Field(path, { path = it }, stringResource(R.string.sync_path)) }
-        item {
-            Text(if (state.githubTokenSet) stringResource(R.string.sync_token_saved) else stringResource(R.string.sync_token_missing))
-            OutlinedTextField(
-                value = token,
-                onValueChange = { token = it },
-                label = { Text(stringResource(R.string.sync_token)) },
-                modifier = Modifier.fillMaxWidth(),
-                singleLine = true,
-                visualTransformation = PasswordVisualTransformation(),
-            )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = {
-                    vm.saveGithubToken(token)
-                    token = ""
-                }) { Text(stringResource(R.string.sync_save_token)) }
-                TextButton(onClick = vm::clearGithubToken) { Text(stringResource(R.string.sync_clear_token)) }
-            }
-        }
-        item {
-            Button(
-                onClick = { vm.syncUp(owner, repo, branch, path) },
-                enabled = !state.busy,
-                modifier = Modifier.fillMaxWidth(),
-            ) { Text(stringResource(R.string.sync_now)) }
-            Button(
-                onClick = { vm.pull(owner, repo, branch, path) },
-                enabled = !state.busy,
-                modifier = Modifier.fillMaxWidth(),
-            ) { Text(stringResource(R.string.sync_pull)) }
-        }
-        item {
-            Text(stringResource(R.string.worker_title), style = MaterialTheme.typography.titleLarge)
-            Text(stringResource(R.string.worker_help))
-            OutlinedTextField(
-                value = worker,
-                onValueChange = { worker = it },
-                label = { Text(stringResource(R.string.worker_url)) },
-                modifier = Modifier.fillMaxWidth(),
-                singleLine = true,
-            )
-            Button(onClick = { vm.saveWorkerUrl(worker) }) { Text(stringResource(R.string.sync_save_token)) }
-        }
-    }
-}
-
-@Composable
-private fun Field(value: String, onChange: (String) -> Unit, label: String) {
-    OutlinedTextField(
-        value = value,
-        onValueChange = onChange,
-        label = { Text(label) },
-        modifier = Modifier.fillMaxWidth(),
-        singleLine = true,
-    )
-}
-
-@Composable
-fun SettingsScreen(state: UiState, vm: AppViewModel) {
-    var penipuKey by rememberSaveable { mutableStateOf("") }
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        item { Text(stringResource(R.string.settings_block_mode), style = MaterialTheme.typography.titleLarge) }
-        item {
-            ModeRow(stringResource(R.string.mode_reject), state.blockMode == BlockMode.REJECT_AND_SILENCE) {
-                vm.setBlockMode(BlockMode.REJECT_AND_SILENCE)
-            }
-            ModeRow(stringResource(R.string.mode_silence), state.blockMode == BlockMode.SILENCE_ONLY) {
-                vm.setBlockMode(BlockMode.SILENCE_ONLY)
-            }
-        }
-        item { SwitchRow(stringResource(R.string.settings_repeated), state.repeatedBypass, vm::setRepeated) }
-        item { SwitchRow(stringResource(R.string.settings_post_call), state.postCallPrompt, vm::setPostCall) }
-        item { SwitchRow(stringResource(R.string.settings_contacts), state.contactsWhitelist, vm::setContactsWhitelist) }
-        item {
-            Text(stringResource(R.string.settings_penipu), style = MaterialTheme.typography.titleLarge)
-            Text(stringResource(R.string.settings_penipu_help))
-            SwitchRow(stringResource(R.string.settings_penipu), state.penipuEnabled, vm::setPenipuEnabled)
-            Text(
-                if (state.penipuKeySet) stringResource(R.string.sync_token_saved) else stringResource(R.string.sync_token_missing),
-            )
-            OutlinedTextField(
-                value = penipuKey,
-                onValueChange = { penipuKey = it },
-                label = { Text(stringResource(R.string.settings_penipu_key)) },
-                modifier = Modifier.fillMaxWidth(),
-                singleLine = true,
-                visualTransformation = PasswordVisualTransformation(),
-            )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = {
-                    vm.savePenipuKey(penipuKey)
-                    penipuKey = ""
-                }) { Text(stringResource(R.string.sync_save_token)) }
-                TextButton(onClick = vm::clearPenipuKey) { Text(stringResource(R.string.sync_clear_token)) }
-            }
-            Text(stringResource(R.string.settings_threshold, state.penipuThreshold))
-            androidx.compose.material3.Slider(
-                value = state.penipuThreshold.toFloat(),
-                onValueChange = { vm.setThreshold(it.toInt()) },
-                valueRange = 0f..100f,
-            )
-        }
-        item {
-            Text(stringResource(R.string.settings_permissions), style = MaterialTheme.typography.titleLarge)
-            PermissionCard(state, vm)
-        }
-        item { SimulatorCard(state, vm) }
-        item {
-            Button(onClick = vm::checkForUpdate, enabled = !state.busy, modifier = Modifier.fillMaxWidth()) {
-                Text(stringResource(R.string.check_update))
-            }
-        }
-        item {
-            Text(stringResource(R.string.settings_language), style = MaterialTheme.typography.titleLarge)
-            ModeRow(stringResource(R.string.lang_zh), state.language == AppLanguage.ZH) { vm.setLanguage(AppLanguage.ZH) }
-            ModeRow(stringResource(R.string.lang_en), state.language == AppLanguage.EN) { vm.setLanguage(AppLanguage.EN) }
-            ModeRow(stringResource(R.string.lang_system), state.language == AppLanguage.SYSTEM) {
-                vm.setLanguage(AppLanguage.SYSTEM)
-            }
-        }
-    }
-}
-
-@Composable
-private fun SwitchRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
-    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(label, Modifier.weight(1f))
-        Switch(checked = checked, onCheckedChange = onChange)
-    }
-}
-
-@Composable
-private fun ModeRow(label: String, selected: Boolean, onClick: () -> Unit) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        androidx.compose.material3.RadioButton(selected = selected, onClick = onClick)
-        Text(label)
-    }
-}
-
-@Composable
-private fun SimulatorCard(state: UiState, vm: AppViewModel) {
-    var raw by rememberSaveable { mutableStateOf("") }
-    Text(stringResource(R.string.simulator_title), style = MaterialTheme.typography.titleLarge)
-    OutlinedTextField(
-        value = raw,
-        onValueChange = { raw = it },
-        label = { Text(stringResource(R.string.simulator_hint)) },
-        modifier = Modifier.fillMaxWidth(),
-        singleLine = true,
-    )
-    Button(onClick = { vm.simulate(raw) }, enabled = !state.busy) {
-        Text(stringResource(R.string.simulator_run))
-    }
-    val result = state.simulation
-    if (result != null) {
-        val action = if (result.action == DecisionAction.BLOCK) {
-            stringResource(R.string.action_block)
-        } else {
-            stringResource(R.string.action_allow)
-        }
-        Text(stringResource(R.string.simulator_result, action, reasonLabel(result.reason)))
-        val matched = result.matched
-        if (!matched.isNullOrBlank()) Text(matched, style = MaterialTheme.typography.bodySmall)
-        result.number?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
-    }
-}
-
-@Composable
-private fun reasonLabel(reason: DecisionReason): String = when (reason) {
+internal fun reasonLabel(reason: DecisionReason): String = when (reason) {
     DecisionReason.SCREENING_DISABLED -> stringResource(R.string.reason_screening_disabled)
     DecisionReason.EMERGENCY -> stringResource(R.string.reason_emergency)
     DecisionReason.ALLOWLIST -> stringResource(R.string.reason_allowlist)
@@ -652,11 +335,11 @@ private fun categoryLabel(category: String): String = when (category) {
     else -> category
 }
 
-private fun formatTime(millis: Long): String {
+internal fun formatTime(millis: Long): String {
     return SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(Date(millis))
 }
 
-private fun permissionsReady(state: UiState): Boolean {
+internal fun permissionsReady(state: UiState): Boolean {
     return state.roleHeld && state.contactsGranted && state.phoneGranted && state.notificationsGranted
 }
 

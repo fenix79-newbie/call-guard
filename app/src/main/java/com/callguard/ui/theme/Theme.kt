@@ -7,30 +7,42 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 
-private val Teal = Color(0xFF0F6E6E)
-private val TealDark = Color(0xFF8ED4CF)
-private val Ink = Color(0xFF14221F)
-private val Mist = Color(0xFFF3F7F6)
-private val Coral = Color(0xFFB42318)
+private val Emerald = Color(0xFF3DDC97)
+private val EmeraldDeep = Color(0xFF0E8F5B)
+private val Charcoal = Color(0xFF121212)
+private val CardDark = Color(0xFF1C1C1E)
+private val CardRaised = Color(0xFF2C2C2E)
 
 private val LightColors = lightColorScheme(
-    primary = Teal,
+    primary = EmeraldDeep,
     onPrimary = Color.White,
-    secondary = Color(0xFF3D6B66),
-    background = Mist,
+    primaryContainer = Color(0xFFD7F6E8),
+    onPrimaryContainer = Color(0xFF064E32),
+    secondary = Color(0xFF1F6B4A),
+    background = Color(0xFFF2F3F5),
+    onBackground = Color(0xFF141416),
     surface = Color.White,
-    onBackground = Ink,
-    onSurface = Ink,
-    error = Coral,
+    onSurface = Color(0xFF141416),
+    surfaceVariant = Color(0xFFE7E8EC),
+    onSurfaceVariant = Color(0xFF5C5C66),
+    outline = Color(0xFFD0D0D6),
+    error = Color(0xFFB42318),
 )
 
 private val DarkColors = darkColorScheme(
-    primary = TealDark,
-    onPrimary = Color(0xFF003230),
-    secondary = Color(0xFFB7CCC8),
-    background = Color(0xFF101615),
-    surface = Color(0xFF1A2422),
-    error = Color(0xFFFFB4AB),
+    primary = Emerald,
+    onPrimary = Color(0xFF003322),
+    primaryContainer = Color(0xFF143D2C),
+    onPrimaryContainer = Emerald,
+    secondary = Color(0xFF8EE0B8),
+    background = Charcoal,
+    onBackground = Color(0xFFE8E8EA),
+    surface = CardDark,
+    onSurface = Color(0xFFE8E8EA),
+    surfaceVariant = CardRaised,
+    onSurfaceVariant = Color(0xFFB0B0B5),
+    outline = Color(0xFF3A3A3C),
+    error = Color(0xFFFF8A80),
 )
 
 @Composable
