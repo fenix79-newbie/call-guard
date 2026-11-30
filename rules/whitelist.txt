@@ -1,0 +1,6 @@
+# CallGuard allowlist
+# Emergency short codes are never blocked and never published.
+999
+112
+994
+991
