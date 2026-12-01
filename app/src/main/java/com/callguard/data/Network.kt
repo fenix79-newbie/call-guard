@@ -13,6 +13,7 @@ import com.callguard.domain.PenipuGateway
 import com.callguard.domain.PenipuPhoneReport
 import com.callguard.domain.PenipuPolicy
 import com.callguard.domain.RuleParser
+import com.callguard.domain.SubscriptionLimits
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -145,7 +146,7 @@ class SubscriptionSync(
                 val response = http.execute(
                     HttpRequest(
                         url = subscription.url,
-                        headers = mapOf("User-Agent" to "CallGuard/0.4.0", "Accept" to "text/plain"),
+                        headers = mapOf("User-Agent" to "CallGuard/0.4.1", "Accept" to "text/plain"),
                     ),
                     TIMEOUT_MS,
                 )
@@ -154,9 +155,10 @@ class SubscriptionSync(
                     continue
                 }
                 val parsed = RuleParser.parse(response.body, sourceNote = "subscribed")
-                val numbers = linkedSetOf<String>()
+                val totalParsed = parsed.entries.size
+                val numbers = LinkedHashSet<String>(minOf(totalParsed, SubscriptionLimits.MAX_NUMBERS))
                 for (entry in parsed.entries) {
-                    if (numbers.size >= MAX_NUMBERS) break
+                    if (numbers.size >= SubscriptionLimits.MAX_NUMBERS) break
                     numbers.add(entry.number)
                 }
                 store.saveSource(
@@ -165,6 +167,7 @@ class SubscriptionSync(
                     prefixes = parsed.prefixes,
                     regexes = parsed.regexes,
                     updatedAt = System.currentTimeMillis(),
+                    totalParsed = totalParsed,
                 )
             } catch (_: Exception) {
                 errors++
@@ -175,7 +178,6 @@ class SubscriptionSync(
 
     private companion object {
         const val TIMEOUT_MS = 20_000L
-        const val MAX_NUMBERS = 50_000
     }
 }
 

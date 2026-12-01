@@ -166,6 +166,7 @@
     <string name="filters_custom">Custom subscriptions</string>
     <string name="filters_custom_empty">No custom list yet. Tap + and paste a link.</string>
     <string name="filter_count">Rules: %1$d</string>
+    <string name="filter_truncated">Limit reached. Only the first 200,000 entries were loaded.</string>
     <string name="filter_updated">Updated: %1$s</string>
     <string name="filter_never">Updated: not yet</string>
     <string name="filter_refresh_all">Refresh all</string>

@@ -24,6 +24,11 @@ object BuiltinFilters {
     fun byUrl(url: String): Spec? = all.firstOrNull { it.url == url.trim() }
 }
 
+object SubscriptionLimits {
+    /** Per-subscription phone-number cap. Prefix and regex rules are not counted here. */
+    const val MAX_NUMBERS = 200_000
+}
+
 data class Subscription(
     val url: String,
     val enabled: Boolean,
@@ -31,6 +36,8 @@ data class Subscription(
     val builtin: Boolean = false,
     val ruleCount: Int = 0,
     val updatedAt: Long = 0L,
+    val truncated: Boolean = false,
+    val totalParsed: Int = 0,
 ) {
     fun displayName(): String {
         if (name.isNotBlank()) return name
@@ -76,6 +83,8 @@ object SubscriptionCatalog {
                 builtin = JsonMini.bool(obj, "builtin"),
                 ruleCount = JsonMini.int(obj, "ruleCount") ?: 0,
                 updatedAt = JsonMini.long(obj, "updatedAt") ?: 0L,
+                truncated = JsonMini.bool(obj, "truncated"),
+                totalParsed = JsonMini.int(obj, "totalParsed") ?: 0,
             )
         }
     }
@@ -89,6 +98,8 @@ object SubscriptionCatalog {
                 "builtin" to item.builtin,
                 "ruleCount" to item.ruleCount,
                 "updatedAt" to item.updatedAt,
+                "truncated" to item.truncated,
+                "totalParsed" to item.totalParsed,
             )
         }
         return JsonMini.encode(encoded)

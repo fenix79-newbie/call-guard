@@ -22,6 +22,7 @@ import com.callguard.domain.RuleSnapshot
 import com.callguard.domain.ScreeningSettings
 import com.callguard.domain.Subscription
 import com.callguard.domain.SubscriptionCatalog
+import com.callguard.domain.SubscriptionLimits
 import com.callguard.domain.SyncOutcome
 import com.callguard.domain.UpdateSchedule
 import java.io.File
@@ -421,9 +422,11 @@ class PenipuCacheStore(private val file: File) {
     }
 }
 
-class RemoteRuleStore(private val context: Context) {
-    private val subFile = File(context.filesDir, "subscriptions.json")
-    private val compiledFile = File(context.filesDir, "remote-rules.json")
+class RemoteRuleStore(private val filesDir: File) {
+    constructor(context: Context) : this(context.filesDir)
+
+    private val subFile = File(filesDir, "subscriptions.json")
+    private val compiledFile = File(filesDir, "remote-rules.json")
     private val lock = Any()
 
     fun subscriptions(): List<Subscription> = synchronized(lock) {
@@ -449,16 +452,38 @@ class RemoteRuleStore(private val context: Context) {
         prefixes: List<String>,
         regexes: List<String>,
         updatedAt: Long,
+        totalParsed: Int = numbers.size,
     ) = synchronized(lock) {
-        val capped = numbers.sorted().take(MAX_NUMBERS).toSet()
-        val count = capped.size + prefixes.size + regexes.size
+        val limit = SubscriptionLimits.MAX_NUMBERS
+        val stored = if (numbers.size <= limit) {
+            numbers
+        } else {
+            HashSet<String>(limit).apply {
+                for (number in numbers.asSequence().sorted()) {
+                    if (size >= limit) break
+                    add(number)
+                }
+            }
+        }
+        val parsed = maxOf(totalParsed, numbers.size)
+        val truncated = parsed > stored.size
+        val count = stored.size + prefixes.size + regexes.size
         val subs = readSubs().map { item ->
-            if (item.url == url) item.copy(ruleCount = count, updatedAt = updatedAt) else item
+            if (item.url == url) {
+                item.copy(
+                    ruleCount = count,
+                    updatedAt = updatedAt,
+                    truncated = truncated,
+                    totalParsed = parsed,
+                )
+            } else {
+                item
+            }
         }
         writeSubs(subs)
         val sources = readSources().toMutableMap()
         sources[url] = RuleSnapshot(
-            remoteNumbers = capped,
+            remoteNumbers = stored,
             remotePrefixes = prefixes,
             remoteRegexes = regexes,
         )
@@ -525,10 +550,6 @@ class RemoteRuleStore(private val context: Context) {
 
     private fun stringList(map: Map<String, Any?>, key: String): List<String> {
         return JsonMini.array(map, key).orEmpty().mapNotNull { it as? String }
-    }
-
-    private companion object {
-        const val MAX_NUMBERS = 50_000
     }
 }
 

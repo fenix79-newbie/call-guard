@@ -312,6 +312,13 @@ private fun FilterRow(sub: Subscription, onChecked: (Boolean) -> Unit, onOpen: (
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                if (sub.truncated) {
+                    Text(
+                        stringResource(R.string.filter_truncated),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
             }
             Switch(checked = sub.enabled, onCheckedChange = onChecked)
         }
@@ -344,6 +351,12 @@ private fun FilterDetailDialog(
                     },
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                if (sub.truncated) {
+                    Text(
+                        stringResource(R.string.filter_truncated),
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
                 Text(
                     stringResource(R.string.filter_view_url),
                     style = MaterialTheme.typography.labelMedium,
