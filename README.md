@@ -1,169 +1,57 @@
 # CallGuard
 
-CallGuard (`my.fenix.callguard`) is a personal Android spam-call screen for Malaysia. It runs on the phone, keeps the blocklist on the device, and can publish a sanitized copy to a private GitHub file. Version 0.4.0 targets Android 10 and newer (`minSdk 29`) so it can hold `ROLE_CALL_SCREENING`.
+[English technical notes](README.en.md)
 
-The app does not ship a cloud account or analytics. Remote lists are whatever HTTPS URLs you subscribe to. PenipuMY is optional and only runs when you paste your own API key. A Cloudflare Worker is also optional: private GitHub sync works with no server.
+SPDX-License-Identifier: GPL-3.0-only
 
-## Architecture
+CallGuard（`my.fenix.callguard`）是装在自己手机上的马来西亚来电过滤应用。拦截名单留在本机。版权所有 (C) 2026 fenix79-newbie，程序以 **GPL-3.0-only** 发布，见 [LICENSE](LICENSE)。随附的号码清单各自保留原许可，见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
 
-```
-incoming call
-    │
-    ▼
-CallGuardScreeningService          CallScreeningService
-    │
-    ▼
-ScreeningPipeline                  priority rules, history, auto-block
-    │
-    ├── personal blocklist         filesDir/blocklist.txt + local notes
-    ├── prefix / regex rules       preferences
-    ├── subscribed lists           WorkManager, once a day
-    └── PenipuMY                   2.5s timeout, on-device cache
-            │
-            ▼
-     if fraud, spam, score >= threshold, or police_report_count > 0
-            add to the personal blocklist (source penipumy) and mark it dirty
+本应用由 AI 辅助制作。遇到问题欢迎按下面的方式反馈，帮助改进。
 
-call ends (ringing/off-hook → idle, not a contact, not blocked)
-    └── high-priority notification + bottom sheet
-            拉黑 · 推销/骚扰 · 拉黑 · 诈骗 · 忽略
+## 它做什么
 
-every 7 days, on a network
-    └── GithubSyncCoordinator
-            skip when the sanitized .txt hash is unchanged
-            otherwise GET rules/blocklist.txt, merge, PUT
-            optional POST /report to a Cloudflare Worker
-```
+来电时按你打开的规则决定放行或拦截：本地黑名单、订阅的社区名单、隐藏号码、境外陌生号码，以及可选的 PenipuMY 查询。紧急号码 `999`、`112`、`994`、`991` 不会被拦截。
 
-Decision order inside `ScreeningEngine`:
+## 系统要求
 
-1. Screening switch off → allow.
-2. Malaysian emergency numbers `999`, `112`, `994`, and `991` → allow.
-3. User allowlist → allow.
-4. Temporary allow, while the one-hour window is open → allow.
-5. Saved contact, when the contacts allow-list is on and `READ_CONTACTS` is granted → allow.
-6. Same normalized number called within the last 3 minutes, when repeated-call bypass is on → allow.
-7. Exact match on the personal blocklist → block.
-8. Hidden-number toggle, non-Malaysia international toggle, your prefix rules, your regex rules → block.
-9. Subscribed remote numbers, prefixes, and regexes → block.
-10. PenipuMY, only if it is enabled and a key is saved. The lookup is not started when an earlier rule already decided.
+需要 **Android 10 或更高版本**。更早的系统没有来电过滤角色，不能使用本应用。
 
-Settings includes a dry-run box. It runs this same order and does not write the blocklist, the history, or the repeated-call log.
+## 安装
 
-Block modes:
+1. 在 [GitHub Releases](https://github.com/fenix79-newbie/call-guard/releases) 下载 APK。
+2. 允许安装未知来源的应用后完成安装。
+3. 打开 CallGuard，按提示把它设为**来电过滤应用**（呼叫筛选角色），并授予需要的权限。
+4. 首页的防护开关打开后才会拦截。
 
-- **Reject and silence** — `disallow`, `reject`, and `silence`.
-- **Silence only** — silence the ringer and leave the call answerable.
+仓库还是私有时，`raw.githubusercontent.com` 上的 `rules/*.txt` 会返回 404。公开之后，应用里的订阅链接才能直接更新。公开由仓库所有者手动操作，拉取请求不会改可见性。
 
-Every decision is appended to a local history of the last 200 calls. Phone numbers are not written to logcat. The GitHub token and the PenipuMY key are not written to logcat either.
+## 订阅过滤器
 
-Numbers are normalized before they are stored or compared. `012-345 6789`, `60123456789`, `+60 12 345 6789`, and `+600123456789` are the same value: `+60123456789`. A leading `0` is the Malaysian trunk prefix (mobiles `01x`, landlines `03`, `04`, `05`, `06`, `07`, `082`–`089`, `09`). `00` is treated as an international dial prefix. Hidden, private, restricted, and unknown presentations stay hidden and are never sent to PenipuMY.
+在 **规则 → 订阅过滤器**：
 
-Two built-in subscriptions stay separate. **Malaysia Blocklist** (`rules/blocklist.txt`) is on by default. **US/Europe Blocklist** (`rules/us-europe-blocklist.txt`) is off by default and holds full numbers from CallShield (MIT) and Oros42/phone-blacklist (Unlicense). It has no prefix rules and no `+60` numbers. CC-BY-NC-SA lists are not included. Block-log and local-blocklist rows can copy a number and open the official PDRM Semak Mule page (`https://semakmule.rmp.gov.my/`); the app does not scrape that site. Numbers you block yourself stay eligible for anonymous community reports. PenipuMY rows (`source = penipumy`) do not.
+- **Malaysia Blocklist**：社区维护的马来西亚号码，默认开启。对应 `rules/blocklist.txt`。
+- **US/Europe Blocklist**：默认关闭。号码来自 CallShield（MIT）和 Oros42/phone-blacklist（Unlicense），只收录完整号码，不会按马来西亚区号整段拦截。
 
-## Permissions
+也可以添加自己的 HTTPS 订阅链接。
 
-| Permission / role | Why |
-| --- | --- |
-| `ROLE_CALL_SCREENING` | Required to screen calls. The home card asks for it until it is granted. |
-| `READ_CONTACTS` | Used to allow saved contacts, and to keep those numbers out of uploads. |
-| `READ_PHONE_STATE` | Detects ringing/off-hook → idle so the after-call prompt can run. Screening itself does not need it. |
-| `POST_NOTIFICATIONS` | Shows the after-call prompt on Android 13+. |
-| `REQUEST_INSTALL_PACKAGES` | Used only when you install an update downloaded from GitHub Releases. |
-| `INTERNET` | Subscription fetches, PenipuMY, GitHub sync, community reports, and update checks. |
-| `RECEIVE_BOOT_COMPLETED` | Restarts the periodic workers after reboot. WorkManager also persists them. |
+## 本地黑名单
 
-The home screen keeps the permission card only while the role or one of those permissions is missing. After they are granted, permission management stays under Settings.
+在 **规则 → 本地拦截** 添加、删除号码。手动拉黑的号码可以匿名贡献；来自 PenipuMY 的号码不会上传。
 
-The after-call sheet is opened from the notification, which is a user tap. The app does not launch an activity from the call-state callback, so it stays within the background activity limits. The notification itself has the three actions: block as telemarketer, block as scam, or ignore. Adding a number writes `category` `telemarketer` or `scam` and marks the blocklist dirty.
+## Semak Mule
 
-## PenipuMY
+拦截记录和本地黑名单里，每个号码旁边有 **去 Semak Mule 查一下**。它会把号码复制到剪贴板，并打开警方官方页面 <https://semakmule.rmp.gov.my/>。应用不会抓取这个网站。
 
-Leave this off unless you have a key from [PenipuMY](https://penipu.my/api/v1/docs). The request is:
+## PenipuMY（可选）
 
-```
-GET https://api.penipu.my/v1/phone?q=+60…
-X-API-Key: <your key>
-```
+在 **设置 → 云端查询 (PenipuMY)** 粘贴你自己的 API 密钥后才会查询。应用不内置密钥。查询结果缓存在本机。`police_report_count` 大于 0，或原有诈骗判定成立时，号码会写入本地黑名单，来源为 `penipumy`，并且**不会**进入社区名单。PenipuMY 的数据受其服务条款约束，禁止再分发。
 
-The call screen waits at most **2.5 seconds** (`PenipuPolicy.TIMEOUT_MS`). A timeout, HTTP error, or missing key allows the call when no earlier rule blocked it. Successful responses are cached on disk for 24 hours.
+## 隐私
 
-A live or cached response blocks, and is copied onto the personal blocklist, when any of these is true:
+号码、密钥和黑名单默认只在这台手机上。匿名贡献需要单独打开，不会上传通讯录，也不会上传 PenipuMY 的结果。不要把个人同步指向本仓库：应用里的 GitHub 同步默认仓库就是 `fenix79-newbie/call-guard`。仓库公开后，如果手机上还保存着令牌，个人黑名单会被提交到公开的 `main`。公开之前请关闭同步，或改到你自己的私有仓库。社区号码请用 Issue 或 Pull Request 提交。
 
-- `police_report_count > 0` → category `scam`
-- `fraud == true` → category `scam`
-- `risk.score >= threshold` (default **40**, the PenipuMY medium band) → category `scam`
-- `spam == true` and none of the above → category `spam`
+## 贡献号码和反馈
 
-The note is `PenipuMY score=80` when a score is present, and the row is marked `source = penipumy`. The next call to that normalized number is blocked by the local list and does not call PenipuMY again. The number can be included in your private GitHub file. It is not included in community reports, because PenipuMY does not allow redistribution of API data. The score note stays on the phone.
-
-PenipuMY asks developers not to embed keys in public clients. CallGuard stores the key in EncryptedSharedPreferences backed by the Android Keystore, and sends it only to `api.penipu.my`. A personal phone is still an API client: use a key you can revoke, and expect the free-tier quota.
-
-## GitHub rule sync
-
-1. Create a fine-grained personal access token whose only repository is the one that should hold the list (default `fenix79-newbie/call-guard`).
-2. Grant **Contents: Read and write**. CallGuard does not need any other permission.
-3. In **设置 → 高级与开发者设置** (or **规则 → 同步与社区贡献 → 高级 / 开发者同步设置**), confirm owner, repository, branch (`main`), and path (`rules/blocklist.txt`).
-4. Paste the token and save it. The field is cleared after save. The token is not shown again.
-5. **立即检查并同步** uploads when the sanitized list hash differs from the last synced hash. An unchanged list skips the upload and does not call the API.
-6. **从 GitHub 拉取规则** merges the remote file back onto this phone. An empty phone becomes a copy of the remote file, which is how you restore the list on a new device.
-
-Before anything is uploaded, CallGuard drops numbers that are in the phone's contacts (when `READ_CONTACTS` is granted) and drops emergency numbers. The GitHub file is AdGuard-style text. Personal notes stay on the device.
-
-```text
-# CallGuard blocklist
-# [scam]
-+60123456789 # scam
-# [spam]
-+60320231888 # spam
-```
-
-`012-3456789` and `03-20231888` are stored as `+60123456789` and `+60320231888`. A line starting with `#` or `!` is a comment. `# [scam]` sets the category for the following numbers, and `+60… # scam` sets it for that line. Subscribed `.csv` files are still parsed. The same number is kept once; the later `added_at` wins, and a tie keeps the on-device row. The commit is `chore(blocklist): sync personal blocklist (N numbers)`. A missing file is created. A `409` refetches once and retries the merge.
-
-Community reporting is separate. Turn on **允许匿名贡献拦截号码** under **规则 → 同步与社区贡献**. A self-hosted Cloudflare Worker URL can be saved in the advanced section; contacts and PenipuMY numbers are still left out. The payload is only `number`, `reason`, `client_hash`, `payload_hash`, and the UTC date. `cloudflare-worker/` is a free-tier Worker, and `.github/workflows/aggregate-rules.yml` turns `GET /export` into `rules/blocklist.txt` once a week. It does nothing until `CF_WORKER_URL` and `CF_EXPORT_TOKEN` are set. `MIN_REPORTS` defaults to 1.
-
-The app also checks GitHub Releases on open, at most once every 24 hours, and from **检查更新** in Settings. A newer `vX.Y.Z` tag that has an `.apk` asset can be downloaded and installed on the phone. The token is sent only to `api.github.com`.
-
-`WorkManager` schedules `GithubSyncWorker` every 7 days with a connected-network constraint. Subscription URLs refresh about once a day on the same constraint.
-
-Subscribed files are separate from the personal blocklist. They are not uploaded to GitHub. A subscription may be CSV or AdGuard-style text:
-
-```text
-! comments and # comments are ignored
-+60190000000
-0130000000
-prefix:+6011
-+6018*
-regex:^\+6099\d+
-```
-
-Only `https` URLs are accepted.
-
-## Language
-
-The in-app switch is **简体中文** (default), **English**, or **跟随系统**. `MainActivity` is an `AppCompatActivity`. The choice is applied with `AppCompatDelegate.setApplicationLocales`, so Chinese is `zh-CN` and English is `en`. An empty locale list follows the device. Strings live in `values/` (Chinese) and `values-en/`.
-
-## Build
-
-```bash
-./gradlew testDebugUnitTest assembleDebug
-```
-
-- Kotlin, Jetpack Compose, Material 3, Gradle Kotlin DSL
-- `compileSdk` / `targetSdk` 35, `minSdk` 29, JDK 17
-- `namespace` `com.callguard`
-- `applicationId` `my.fenix.callguard`
-- `versionName` `0.4.0` (`versionCode` 4)
-
-Release builds enable R8 (`isMinifyEnabled` and `isShrinkResources`). Signing matches the train-alarm workflow: `signingConfigs.release` uses a PKCS12 keystore only when `ANDROID_KEYSTORE_PATH`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, and `ANDROID_KEY_PASSWORD` are all set. When these secrets exist, `.github/workflows/build-apk.yml` builds a signed release APK, checks it with `apksigner`, and reads `versionName` / `versionCode` from `app/build.gradle.kts`:
-
-- `ANDROID_KEYSTORE_BASE64`
-- `ANDROID_KEYSTORE_PASSWORD`
-- `ANDROID_KEY_ALIAS`
-- `ANDROID_KEY_PASSWORD`
-
-Without the keystore secret, CI still runs `testDebugUnitTest assembleDebug` and uploads the debug APK.
-
-## Tests
-
-Unit tests cover Malaysian and international normalization, rule priority, the 3-minute repeated-call bypass, AdGuard `.txt` and CSV parsing, `+60` normalization, the dirty-hash skip, contact and PenipuMY exclusion from community upload, `payload_hash` checks, emergency numbers, the allowlist, the one-hour temporary allow, semantic version comparison, the dry-run simulator, the PenipuMY JSON parser, and the rule that a PenipuMY hit is written to the local blocklist and then blocked locally without a second lookup.
+- 提交号码、报告问题、提出建议：见 [CONTRIBUTING.md](CONTRIBUTING.md)。
+- 反馈也可以打开 [新建 Issue](https://github.com/fenix79-newbie/call-guard/issues/new)。
+- 安全漏洞请私下报告，见 [SECURITY.md](SECURITY.md)，不要开公开 Issue。

@@ -1,0 +1,17 @@
+name: 功能建议
+description: 建议一项新功能或改动
+title: "[建议] "
+labels: []
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: 想解决什么问题
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: 你的建议
+    validations:
+      required: true

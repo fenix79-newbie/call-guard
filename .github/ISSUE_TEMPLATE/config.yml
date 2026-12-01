@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 私下报告安全漏洞
+    url: https://github.com/fenix79-newbie/call-guard/security/advisories/new
+    about: 不要开公开 Issue。仓库公开后，所有者需先启用 Private vulnerability reporting。

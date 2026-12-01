@@ -1,0 +1,42 @@
+name: 举报号码
+description: 建议把一个完整号码加入 Malaysia Blocklist
+title: "[号码] "
+labels: []
+body:
+  - type: input
+    id: number
+    attributes:
+      label: 号码（E.164）
+      description: 一个完整号码，例如 +60123456789。不要填写整个区号。
+      placeholder: "+60…"
+    validations:
+      required: true
+  - type: dropdown
+    id: category
+    attributes:
+      label: 分类
+      options:
+        - scam
+        - telemarketer
+        - spam
+        - other
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: 依据
+      description: 说明你为什么认为这是骚扰或诈骗。可以描述 Semak Mule 的查询结果。不要粘贴 PenipuMY 的 API 响应。
+    validations:
+      required: true
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: 确认
+      options:
+        - label: 这不是整个区号、紧急号码或短号
+          required: true
+        - label: 这不是私人纠纷号码
+          required: true
+        - label: 我没有提交 PenipuMY 的查询数据
+          required: true
