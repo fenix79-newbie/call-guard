@@ -5,28 +5,36 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
 
 class FilterCatalogTest {
     @Test
     fun builtinListIsPublicHttpsAndNeedsNoToken() {
         val seeded = SubscriptionCatalog.ensureBuiltins(emptyList())
-        val builtin = seeded.single()
-        assertEquals(BuiltinFilters.malaysia.url, builtin.url)
-        assertEquals(BuiltinFilters.malaysia.name, builtin.displayName())
-        assertTrue(builtin.enabled)
-        assertTrue(builtin.builtin)
-        assertTrue(builtin.url.startsWith("https://raw.githubusercontent.com/"))
-        assertTrue(RuleUrls.isAllowed(builtin.url))
-        assertFalse(builtin.url.contains("token", ignoreCase = true))
-        assertFalse(builtin.url.contains("ghp_"))
+        assertEquals(2, seeded.size)
+        val malaysia = seeded.first { it.url == BuiltinFilters.malaysia.url }
+        assertEquals(BuiltinFilters.malaysia.name, malaysia.displayName())
+        assertTrue(malaysia.enabled)
+        assertTrue(malaysia.builtin)
+        val usEurope = seeded.first { it.url == BuiltinFilters.usEurope.url }
+        assertEquals("US/Europe Blocklist", usEurope.displayName())
+        assertFalse(usEurope.enabled)
+        assertTrue(usEurope.builtin)
+        for (builtin in seeded) {
+            assertTrue(builtin.url.startsWith("https://raw.githubusercontent.com/"))
+            assertTrue(RuleUrls.isAllowed(builtin.url))
+            assertFalse(builtin.url.contains("token", ignoreCase = true))
+            assertFalse(builtin.url.contains("ghp_"))
+        }
+        assertTrue(BuiltinFilters.malaysia.url != BuiltinFilters.usEurope.url)
     }
 
     @Test
     fun ensureBuiltinsKeepsCustomListsAndDoesNotDuplicate() {
         val custom = Subscription("https://example.com/rules.txt", true, "我的列表", false)
         val once = SubscriptionCatalog.ensureBuiltins(listOf(custom))
-        assertEquals(2, once.size)
-        assertTrue(once.first().builtin)
+        assertEquals(3, once.size)
+        assertTrue(once.take(2).all { it.builtin })
         assertEquals(custom.url, once.last().url)
         assertEquals(once, SubscriptionCatalog.ensureBuiltins(once))
     }
@@ -35,10 +43,40 @@ class FilterCatalogTest {
     fun disablingBuiltinSurvivesReseedAndKeepsTheOfficialName() {
         val disabled = Subscription(BuiltinFilters.malaysia.url, enabled = false, name = "", builtin = false)
         val result = SubscriptionCatalog.ensureBuiltins(listOf(disabled))
-        assertEquals(1, result.size)
-        assertFalse(result.single().enabled)
-        assertTrue(result.single().builtin)
-        assertEquals(BuiltinFilters.malaysia.name, result.single().displayName())
+        assertEquals(2, result.size)
+        val malaysia = result.first { it.url == BuiltinFilters.malaysia.url }
+        assertFalse(malaysia.enabled)
+        assertTrue(malaysia.builtin)
+        assertEquals(BuiltinFilters.malaysia.name, malaysia.displayName())
+        val usEurope = result.first { it.url == BuiltinFilters.usEurope.url }
+        assertFalse(usEurope.enabled)
+        val turnedOn = Subscription(BuiltinFilters.usEurope.url, enabled = true, name = "renamed", builtin = true)
+        val kept = SubscriptionCatalog.ensureBuiltins(listOf(turnedOn))
+        val stillOn = kept.first { it.url == BuiltinFilters.usEurope.url }
+        assertTrue(stillOn.enabled)
+        assertEquals(BuiltinFilters.usEurope.name, stillOn.displayName())
+    }
+
+    @Test
+    fun shippedListsStaySeparateAndDoNotBlockMalaysianAreaCodes() {
+        val root = listOf(File("rules"), File("../rules")).first { it.isDirectory }
+        val malaysia = root.resolve("blocklist.txt").readText()
+        val usEurope = root.resolve("us-europe-blocklist.txt").readText()
+        assertTrue(malaysia.contains("TODO(BNM)"))
+        assertTrue(malaysia.contains("404"))
+        val malaysiaRules = RuleParser.parse(malaysia)
+        assertTrue(malaysiaRules.prefixes.isEmpty())
+        assertTrue(malaysiaRules.entries.none { it.number.startsWith("+60") && it.number.length < 8 })
+        val parsed = RuleParser.parse(usEurope)
+        assertTrue(parsed.entries.isNotEmpty())
+        assertTrue(parsed.prefixes.isEmpty())
+        assertTrue(parsed.regexes.isEmpty())
+        assertTrue(parsed.entries.none { PhoneNormalizer.isMalaysia(it.number) })
+        assertTrue(parsed.entries.all { it.number.count { ch -> ch.isDigit() } >= 10 })
+        assertTrue(usEurope.contains("MIT License"))
+        assertTrue(usEurope.contains("Unlicense"))
+        assertTrue(usEurope.contains("CC-BY-NC-SA"))
+        assertFalse(usEurope.contains("saracroche_prefixes"))
     }
 
     @Test

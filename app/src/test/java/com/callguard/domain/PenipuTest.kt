@@ -31,6 +31,7 @@ class PenipuTest {
         assertEquals(true, report?.fraud)
         assertEquals(80, report?.score)
         assertEquals("HIGH", report?.level)
+        assertEquals(2, report?.policeReportCount)
     }
 
     @Test
@@ -39,6 +40,7 @@ class PenipuTest {
         assertEquals(true, report?.spam)
         assertEquals(false, report?.fraud)
         assertEquals(40, report?.score)
+        assertEquals(0, report?.policeReportCount)
         assertNull(report?.level)
         assertNull(PenipuJson.parse("""{"error":"Query parameter \"q\" is required"}"""))
         assertNull(PenipuJson.parse("<html>nope</html>"))
@@ -85,6 +87,44 @@ class PenipuTest {
         )
         assertEquals("scam", fraudWithoutScore?.category)
         assertEquals("PenipuMY", fraudWithoutScore?.note)
+    }
+
+    @Test
+    fun policeReportCountBlocksAndIsKeptOutOfCommunityReports() {
+        val report = PenipuPhoneReport(
+            phone = "0123456789",
+            spam = false,
+            fraud = false,
+            score = 1,
+            level = "LOW",
+            policeReportCount = 3,
+        )
+        val block = PenipuPolicy.autoBlock(report, "+60123456789", 40)
+        assertEquals("scam", block?.category)
+        assertEquals("PenipuMY score=1 police_report_count=3", block?.note)
+        assertNull(
+            PenipuPolicy.autoBlock(
+                report.copy(policeReportCount = 0),
+                "+60123456789",
+                40,
+            ),
+        )
+        val fromPenipu = BlocklistEntry(
+            number = "+60123456789",
+            category = "scam",
+            note = block!!.note,
+            addedAt = "2026-01-01T00:00:00Z",
+            source = Sources.PENIPU,
+        )
+        val manual = BlocklistEntry(
+            number = "+60111111111",
+            category = "scam",
+            note = "user",
+            addedAt = "2026-01-01T00:00:00Z",
+            source = Sources.USER,
+        )
+        val reports = CommunityReports.build(listOf(fromPenipu, manual), { false }, "hash", "2026-01-01")
+        assertEquals(listOf("+60111111111"), reports.map { it.number })
     }
 
     @Test

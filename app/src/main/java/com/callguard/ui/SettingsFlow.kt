@@ -14,6 +14,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Cloud
+import androidx.compose.material.icons.filled.Feedback
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Science
 import androidx.compose.material.icons.filled.Settings
@@ -106,6 +107,15 @@ private fun SettingsMenu(open: (SettingsPage) -> Unit) {
                 title = stringResource(R.string.settings_dev_menu),
                 subtitle = stringResource(R.string.settings_dev_menu_sub),
                 onClick = { open(SettingsPage.Developer) },
+            )
+        }
+        item {
+            val context = LocalContext.current
+            NavRow(
+                icon = Icons.Filled.Feedback,
+                title = stringResource(R.string.settings_feedback),
+                subtitle = stringResource(R.string.settings_feedback_sub),
+                onClick = { ExternalLinks.openFeedback(context) },
             )
         }
         item {
@@ -298,6 +308,11 @@ private fun AboutScreen(state: UiState, vm: AppViewModel, onBack: () -> Unit) {
             Text(
                 stringResource(R.string.about_privacy),
                 modifier = Modifier.padding(horizontal = 20.dp),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                stringResource(R.string.about_lists),
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             ToggleRow(

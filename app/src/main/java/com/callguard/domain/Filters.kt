@@ -5,14 +5,21 @@ package com.callguard.domain
  * The URL is a raw HTTPS file, so no repository token is required.
  */
 object BuiltinFilters {
-    data class Spec(val name: String, val url: String)
+    data class Spec(val name: String, val url: String, val enabledByDefault: Boolean)
 
     val malaysia = Spec(
-        name = "CallGuard 马来西亚防骚扰基础库",
+        name = "Malaysia Blocklist",
         url = "https://raw.githubusercontent.com/fenix79-newbie/call-guard/main/rules/blocklist.txt",
+        enabledByDefault = true,
     )
 
-    val all = listOf(malaysia)
+    val usEurope = Spec(
+        name = "US/Europe Blocklist",
+        url = "https://raw.githubusercontent.com/fenix79-newbie/call-guard/main/rules/us-europe-blocklist.txt",
+        enabledByDefault = false,
+    )
+
+    val all = listOf(malaysia, usEurope)
 
     fun byUrl(url: String): Spec? = all.firstOrNull { it.url == url.trim() }
 }
@@ -39,14 +46,14 @@ object SubscriptionCatalog {
             if (spec == null) {
                 item.copy(builtin = false)
             } else {
-                item.copy(builtin = true, name = item.name.ifBlank { spec.name })
+                item.copy(builtin = true, name = spec.name)
             }
         }
         val known = tagged.map { it.url }.toSet()
         val missing = BuiltinFilters.all.filter { it.url !in known }.map { spec ->
             Subscription(
                 url = spec.url,
-                enabled = true,
+                enabled = spec.enabledByDefault,
                 name = spec.name,
                 builtin = true,
             )

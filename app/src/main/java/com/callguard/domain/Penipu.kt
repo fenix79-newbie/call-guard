@@ -6,6 +6,7 @@ data class PenipuPhoneReport(
     val fraud: Boolean,
     val score: Int?,
     val level: String?,
+    val policeReportCount: Int = 0,
 )
 
 data class AutoBlock(
@@ -20,9 +21,13 @@ object PenipuPolicy {
 
     fun autoBlock(report: PenipuPhoneReport, normalizedNumber: String, threshold: Int): AutoBlock? {
         val highRisk = report.score != null && report.score >= threshold
-        if (!report.fraud && !report.spam && !highRisk) return null
-        val category = if (report.fraud || highRisk) "scam" else "spam"
-        val note = if (report.score != null) "PenipuMY score=${report.score}" else "PenipuMY"
+        val policeReport = report.policeReportCount > 0
+        if (!report.fraud && !report.spam && !highRisk && !policeReport) return null
+        val category = if (report.fraud || highRisk || policeReport) "scam" else "spam"
+        val note = buildString {
+            append(if (report.score != null) "PenipuMY score=${report.score}" else "PenipuMY")
+            if (policeReport) append(" police_report_count=${report.policeReportCount}")
+        }
         return AutoBlock(normalizedNumber, category, note)
     }
 }
@@ -32,7 +37,8 @@ object PenipuJson {
         val trimmed = body.trim()
         if (trimmed.isEmpty() || trimmed.startsWith("<")) return null
         val json = JsonMini.parseObject(trimmed) ?: return null
-        val hasSignal = "phone" in json || "risk" in json || "spam" in json || "fraud" in json
+        val hasSignal = "phone" in json || "risk" in json || "spam" in json || "fraud" in json ||
+            "police_report_count" in json
         if ("error" in json && !hasSignal) return null
         val risk = JsonMini.obj(json, "risk")
         val score = risk?.let { JsonMini.int(it, "score") } ?: JsonMini.int(json, "score")
@@ -43,6 +49,7 @@ object PenipuJson {
             fraud = JsonMini.bool(json, "fraud"),
             score = score,
             level = level,
+            policeReportCount = JsonMini.int(json, "police_report_count") ?: 0,
         )
     }
 }
@@ -71,7 +78,7 @@ object PenipuRequests {
             headers = linkedMapOf(
                 "X-API-Key" to apiKey,
                 "Accept" to "application/json",
-                "User-Agent" to "CallGuard/0.3.0",
+                "User-Agent" to "CallGuard/0.4.0",
             ),
         )
     }

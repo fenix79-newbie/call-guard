@@ -395,6 +395,7 @@ class PenipuCacheStore(private val file: File) {
                     fraud = JsonMini.bool(obj, "fraud"),
                     score = JsonMini.int(obj, "score"),
                     level = JsonMini.str(obj, "level"),
+                    policeReportCount = JsonMini.int(obj, "policeReportCount") ?: 0,
                 ),
                 fetched,
             )
@@ -413,6 +414,7 @@ class PenipuCacheStore(private val file: File) {
                 "fraud" to cached.report.fraud,
                 "score" to cached.report.score,
                 "level" to cached.report.level,
+                "policeReportCount" to cached.report.policeReportCount,
             )
         }
         file.writeText(JsonMini.encode(encoded))
