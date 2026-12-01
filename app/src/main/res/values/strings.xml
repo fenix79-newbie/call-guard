@@ -166,6 +166,7 @@
     <string name="filters_custom">自定义订阅</string>
     <string name="filters_custom_empty">还没有自定义订阅。点右上角 +，只需要一个链接。</string>
     <string name="filter_count">规则数：%1$d 条</string>
+    <string name="filter_truncated">已达上限，仅载入前 200,000 条</string>
     <string name="filter_updated">更新时间：%1$s</string>
     <string name="filter_never">更新时间：尚未更新</string>
     <string name="filter_refresh_all">更新全部</string>

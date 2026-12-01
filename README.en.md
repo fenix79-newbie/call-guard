@@ -4,7 +4,7 @@
 
 SPDX-License-Identifier: GPL-3.0-only
 
-CallGuard (`my.fenix.callguard`) is a personal Android spam-call screen for Malaysia. It runs on the phone and keeps the blocklist on the device. Version 0.4.0 targets Android 10 and newer (`minSdk 29`) so it can hold `ROLE_CALL_SCREENING`.
+CallGuard (`my.fenix.callguard`) is a personal Android spam-call screen for Malaysia. It runs on the phone and keeps the blocklist on the device. Version 0.4.1 targets Android 10 and newer (`minSdk 29`) so it can hold `ROLE_CALL_SCREENING`.
 
 The application source is GPL-3.0-only. Copyright (C) 2026 fenix79-newbie. The Malaysia and US/Europe number lists are data and keep their own licenses; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). MIT (CallShield) and the Unlicense (Oros42/phone-blacklist) are compatible with GPL-3.0, so those lists can be bundled without being relicensed. CC-BY-NC-SA is not compatible and is not used.
 
@@ -109,7 +109,7 @@ PenipuMY asks developers not to embed keys in public clients. CallGuard stores t
 
 ## GitHub rule sync
 
-Personal sync defaults to `fenix79-newbie/call-guard` on `main`, path `rules/blocklist.txt`. That default is unsafe once this repository is public: a saved token will publish the phone's blocklist, including numbers that were never reviewed. Before the repository is made public, turn sync off or point it at a private repository you own. Community numbers for this project should be offered through an issue or pull request, not by the on-device sync.
+Personal sync defaults to `fenix79-newbie/call-guard` on `main`, path `rules/blocklist.txt`. This repository is public, so that default is unsafe: a saved token will publish the phone's blocklist, including numbers that were never reviewed. Turn sync off or point it at a private repository you own. Community numbers for this project should be offered through an issue or pull request, not by the on-device sync.
 
 1. Create a fine-grained personal access token whose only repository is the private repository that should hold your personal list.
 2. Grant **Contents: Read and write**. CallGuard does not need any other permission.
@@ -136,7 +136,7 @@ The app also checks GitHub Releases on open, at most once every 24 hours, and fr
 
 `WorkManager` schedules `GithubSyncWorker` every 7 days with a connected-network constraint. Subscription URLs refresh about once a day on the same constraint.
 
-Subscribed files are separate from the personal blocklist. They are not uploaded to GitHub. A subscription may be CSV or AdGuard-style text:
+Subscribed files are separate from the personal blocklist. They are not uploaded to GitHub. Each subscription stores at most 200,000 numbers (`SubscriptionLimits.MAX_NUMBERS`). A larger file keeps the first 200,000 in sorted order, records `truncated` and `totalParsed` on that subscription, and the rules screen shows a short notice. A subscription may be CSV or AdGuard-style text:
 
 ```text
 ! comments and # comments are ignored
@@ -163,7 +163,7 @@ The in-app switch is **简体中文** (default), **English**, or **跟随系统*
 - `compileSdk` / `targetSdk` 35, `minSdk` 29, JDK 17
 - `namespace` `com.callguard`
 - `applicationId` `my.fenix.callguard`
-- `versionName` `0.4.0` (`versionCode` 4)
+- `versionName` `0.4.1` (`versionCode` 5)
 
 Release builds enable R8 (`isMinifyEnabled` and `isShrinkResources`). Signing matches the train-alarm workflow: `signingConfigs.release` uses a PKCS12 keystore only when `ANDROID_KEYSTORE_PATH`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, and `ANDROID_KEY_PASSWORD` are all set. When these secrets exist, `.github/workflows/build-apk.yml` builds a signed release APK, checks it with `apksigner`, and reads `versionName` / `versionCode` from `app/build.gradle.kts`:
 
