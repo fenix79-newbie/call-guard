@@ -1,6 +1,6 @@
 # CallGuard
 
-CallGuard (`my.fenix.callguard`) is a personal Android spam-call screen for Malaysia. It runs on the phone, keeps the blocklist on the device, and can publish a sanitized copy to a private GitHub file. Version 0.3.0 targets Android 10 and newer (`minSdk 29`) so it can hold `ROLE_CALL_SCREENING`.
+CallGuard (`my.fenix.callguard`) is a personal Android spam-call screen for Malaysia. It runs on the phone, keeps the blocklist on the device, and can publish a sanitized copy to a private GitHub file. Version 0.4.0 targets Android 10 and newer (`minSdk 29`) so it can hold `ROLE_CALL_SCREENING`.
 
 The app does not ship a cloud account or analytics. Remote lists are whatever HTTPS URLs you subscribe to. PenipuMY is optional and only runs when you paste your own API key. A Cloudflare Worker is also optional: private GitHub sync works with no server.
 
@@ -21,8 +21,8 @@ ScreeningPipeline                  priority rules, history, auto-block
     └── PenipuMY                   2.5s timeout, on-device cache
             │
             ▼
-     if fraud, spam, or score >= threshold
-            add to the personal blocklist and mark it dirty
+     if fraud, spam, score >= threshold, or police_report_count > 0
+            add to the personal blocklist (source penipumy) and mark it dirty
 
 call ends (ringing/off-hook → idle, not a contact, not blocked)
     └── high-priority notification + bottom sheet
@@ -59,6 +59,8 @@ Every decision is appended to a local history of the last 200 calls. Phone numbe
 
 Numbers are normalized before they are stored or compared. `012-345 6789`, `60123456789`, `+60 12 345 6789`, and `+600123456789` are the same value: `+60123456789`. A leading `0` is the Malaysian trunk prefix (mobiles `01x`, landlines `03`, `04`, `05`, `06`, `07`, `082`–`089`, `09`). `00` is treated as an international dial prefix. Hidden, private, restricted, and unknown presentations stay hidden and are never sent to PenipuMY.
 
+Two built-in subscriptions stay separate. **Malaysia Blocklist** (`rules/blocklist.txt`) is on by default. **US/Europe Blocklist** (`rules/us-europe-blocklist.txt`) is off by default and holds full numbers from CallShield (MIT) and Oros42/phone-blacklist (Unlicense). It has no prefix rules and no `+60` numbers. CC-BY-NC-SA lists are not included. Block-log and local-blocklist rows can copy a number and open the official PDRM Semak Mule page (`https://semakmule.rmp.gov.my/`); the app does not scrape that site. Numbers you block yourself stay eligible for anonymous community reports. PenipuMY rows (`source = penipumy`) do not.
+
 ## Permissions
 
 | Permission / role | Why |
@@ -88,9 +90,10 @@ The call screen waits at most **2.5 seconds** (`PenipuPolicy.TIMEOUT_MS`). A tim
 
 A live or cached response blocks, and is copied onto the personal blocklist, when any of these is true:
 
+- `police_report_count > 0` → category `scam`
 - `fraud == true` → category `scam`
 - `risk.score >= threshold` (default **40**, the PenipuMY medium band) → category `scam`
-- `spam == true` and neither of the above → category `spam`
+- `spam == true` and none of the above → category `spam`
 
 The note is `PenipuMY score=80` when a score is present, and the row is marked `source = penipumy`. The next call to that normalized number is blocked by the local list and does not call PenipuMY again. The number can be included in your private GitHub file. It is not included in community reports, because PenipuMY does not allow redistribution of API data. The score note stays on the phone.
 
@@ -150,7 +153,7 @@ The in-app switch is **简体中文** (default), **English**, or **跟随系统*
 - `compileSdk` / `targetSdk` 35, `minSdk` 29, JDK 17
 - `namespace` `com.callguard`
 - `applicationId` `my.fenix.callguard`
-- `versionName` `0.3.0` (`versionCode` 3)
+- `versionName` `0.4.0` (`versionCode` 4)
 
 Release builds enable R8 (`isMinifyEnabled` and `isShrinkResources`). Signing matches the train-alarm workflow: `signingConfigs.release` uses a PKCS12 keystore only when `ANDROID_KEYSTORE_PATH`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, and `ANDROID_KEY_PASSWORD` are all set. When these secrets exist, `.github/workflows/build-apk.yml` builds a signed release APK, checks it with `apksigner`, and reads `versionName` / `versionCode` from `app/build.gradle.kts`:
 

@@ -207,6 +207,7 @@ private fun PermRow(label: String, granted: Boolean) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun RulesScreen(state: UiState, vm: AppViewModel) {
+    val context = LocalContext.current
     var number by rememberSaveable { mutableStateOf("") }
     var note by rememberSaveable { mutableStateOf("") }
     var category by rememberSaveable { mutableStateOf("telemarketer") }
@@ -255,6 +256,10 @@ fun RulesScreen(state: UiState, vm: AppViewModel) {
                     Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
                         Text(entry.number, style = MaterialTheme.typography.titleMedium)
                         Text("${categoryLabel(entry.category)} · ${entry.note}")
+                        TextButton(
+                            onClick = { ExternalLinks.openSemakMule(context, entry.number) },
+                            contentPadding = PaddingValues(horizontal = 0.dp, vertical = 0.dp),
+                        ) { Text(stringResource(R.string.semak_mule)) }
                     }
                     IconButton(onClick = { vm.removeNumber(entry.number) }) {
                         Icon(Icons.Filled.Delete, contentDescription = stringResource(R.string.delete))
