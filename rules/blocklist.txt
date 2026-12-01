@@ -1,13 +1,4 @@
-# CallGuard Malaysia Blocklist
-# Community-maintained numbers for Malaysia. Lines starting with # or ! are comments.
-# A category header applies until the next header: # [scam]
-# Inline reasons are also accepted: +60123456789 # scam
-# Numbers are full E.164 values. Do not add a whole Malaysian area code or a prefix: rule.
-#
-# TODO(BNM): No Bank Negara Malaysia consumer-alert phone numbers were added.
-# On 2026-11-30 the legacy API https://api.bnm.gov.my/public/consumer-alert returns 404/400,
-# and https://www.bnm.gov.my/consumer-alert returns 404.
-# The public Financial Consumer Alert list
-# (https://www.bnm.gov.my/en/financial-consumers/financial-consumer-alert-list/)
-# publishes entity names plus website and WhatsApp-group links, not telephone numbers.
-# BNM's own helpline is not a scam number and must not be added here.
+# CallGuard blocklist
+# Numbers are E.164. Lines starting with # or ! are comments.
+# [telemarketer]
++60389662066 # telemarketer
