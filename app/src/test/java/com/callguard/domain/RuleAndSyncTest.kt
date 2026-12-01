@@ -94,6 +94,50 @@ class RuleAndSyncTest {
     }
 
     @Test
+    fun syncMergesIntoTheRemoteFileAndKeepsItsHeader() {
+        val remote = """
+            # CallGuard Malaysia Blocklist
+            # TODO(BNM): the consumer-alert API returns 404
+            # Do not block a whole area code.
+            # [scam]
+            +60111111111 # scam
+
+            # Community note that must survive a personal sync.
+        """.trimIndent()
+        val rendered = BlocklistTxt.renderMerged(
+            remote,
+            listOf(
+                entry("+60111111111", "scam", "remote-note"),
+                entry("+60389662066", "telemarketer", "on-device note"),
+            ),
+        )
+        assertTrue(rendered.contains("# CallGuard Malaysia Blocklist"))
+        assertTrue(rendered.contains("TODO(BNM)"))
+        assertTrue(rendered.contains("404"))
+        assertTrue(rendered.contains("# Community note that must survive a personal sync."))
+        assertTrue(rendered.contains("+60111111111 # scam"))
+        assertTrue(rendered.contains("+60389662066 # telemarketer"))
+        assertFalse(rendered.contains("on-device note"))
+        assertEquals(1, rendered.lines().count { it == "# [scam]" })
+        assertEquals(1, rendered.lines().count { it == "# [telemarketer]" })
+
+        val store = MemoryBlocklist()
+        store.upsert(entry("+60389662066", "telemarketer", "on-device note", "2026-05-01T00:00:00Z"))
+        val calls = FakeGithub()
+        calls.remoteText = remote
+        calls.remoteSha = "remote-sha"
+        val coordinator = GithubSyncCoordinator(store, calls) { GithubConfig.defaults("token") }
+        val outcome = coordinator.syncUp()
+        assertTrue(outcome is SyncOutcome.Uploaded)
+        assertEquals(2, (outcome as SyncOutcome.Uploaded).count)
+        val uploaded = calls.lastCsv!!
+        assertTrue(uploaded.contains("# TODO(BNM): the consumer-alert API returns 404"))
+        assertTrue(uploaded.contains("+60111111111 # scam"))
+        assertTrue(uploaded.contains("+60389662066 # telemarketer"))
+        assertEquals(listOf("+60111111111", "+60389662066"), store.snapshot().map { it.number })
+    }
+
+    @Test
     fun pullRestoresRemoteListOntoAnEmptyPhone() {
         val store = MemoryBlocklist()
         val calls = FakeGithub()

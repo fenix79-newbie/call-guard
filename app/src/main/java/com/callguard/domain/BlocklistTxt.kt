@@ -7,6 +7,11 @@ package com.callguard.domain
  */
 object BlocklistTxt {
     private val header = Regex("""^[#!]\s*\[([A-Za-z0-9_-]+)]""")
+    private val sectionMarker = Regex("""^[#!]\s*\[[A-Za-z0-9_-]+]\s*$""")
+    private val defaultHeader = listOf(
+        "# CallGuard blocklist",
+        "# Numbers are E.164. Lines starting with # or ! are comments.",
+    )
 
     fun parse(text: String): List<BlocklistEntry> {
         if (isCsv(text)) return BlocklistCsv.parse(text)
@@ -40,19 +45,20 @@ object BlocklistTxt {
         return map.values.sortedBy { it.number }
     }
 
-    fun renderSanitized(entries: List<BlocklistEntry>): String {
-        val rows = entries
-            .mapNotNull { entry ->
-                val number = PhoneNormalizer.normalize(entry.number).e164OrNull ?: return@mapNotNull null
-                if (EmergencyNumbers.isProtectedNumber(number)) return@mapNotNull null
-                number to ReportReasons.normalize(entry.category)
-            }
-            .distinctBy { it.first }
-            .sortedBy { it.first }
-        val lines = mutableListOf(
-            "# CallGuard blocklist",
-            "# Numbers are E.164. Lines starting with # or ! are comments.",
-        )
+    fun renderSanitized(entries: List<BlocklistEntry>): String = renderMerged(null, entries)
+
+    /**
+     * Rebuild the number sections, but keep comment lines already in the remote file.
+     * A personal sync must not replace the community header with a shorter generated one.
+     * Exact `# [scam]` section markers are rewritten with the merged numbers.
+     */
+    fun renderMerged(remoteText: String?, entries: List<BlocklistEntry>): String {
+        val header = if (remoteText.isNullOrBlank()) defaultHeader else preservedHeader(remoteText)
+        val lines = mutableListOf<String>()
+        lines += header
+        val rows = sanitizedRows(entries)
+        val separate = header != defaultHeader && lines.lastOrNull()?.isBlank() != true && rows.isNotEmpty()
+        if (separate) lines += ""
         for (reason in listOf("scam", "telemarketer", "spam", "other")) {
             val group = rows.filter { it.second == reason }
             if (group.isEmpty()) continue
@@ -61,6 +67,32 @@ object BlocklistTxt {
         }
         lines += ""
         return lines.joinToString("\n")
+    }
+
+    private fun preservedHeader(remoteText: String): List<String> {
+        val kept = mutableListOf<String>()
+        for (raw in BlocklistCsv.splitLines(remoteText)) {
+            val trimmed = raw.trim()
+            if (trimmed.isEmpty()) {
+                if (kept.isNotEmpty() && kept.last().isNotEmpty()) kept += ""
+                continue
+            }
+            val comment = trimmed.startsWith("#") || trimmed.startsWith("!")
+            if (comment && !sectionMarker.matches(trimmed)) kept += trimmed
+        }
+        while (kept.lastOrNull()?.isEmpty() == true) kept.removeAt(kept.lastIndex)
+        return kept.ifEmpty { defaultHeader }
+    }
+
+    private fun sanitizedRows(entries: List<BlocklistEntry>): List<Pair<String, String>> {
+        return entries
+            .mapNotNull { entry ->
+                val number = PhoneNormalizer.normalize(entry.number).e164OrNull ?: return@mapNotNull null
+                if (EmergencyNumbers.isProtectedNumber(number)) return@mapNotNull null
+                number to ReportReasons.normalize(entry.category)
+            }
+            .distinctBy { it.first }
+            .sortedBy { it.first }
     }
 
     fun headerReason(line: String): String? {

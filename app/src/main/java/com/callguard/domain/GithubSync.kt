@@ -145,7 +145,7 @@ class GithubSyncCoordinator(
         val remoteEntries = remoteText?.let { BlocklistTxt.parse(it) } ?: emptyList()
         val merged = BlocklistCsv.merge(blocklist.snapshot(), remoteEntries)
         val uploadable = UploadPolicy.forPrivateSync(merged, inContacts)
-        api.put(current, BlocklistTxt.renderSanitized(uploadable), sha, commitMessage(uploadable.size))
+        api.put(current, BlocklistTxt.renderMerged(remoteText, uploadable), sha, commitMessage(uploadable.size))
         blocklist.replace(merged, SyncHash.of(uploadable))
         return uploadable.size
     }
