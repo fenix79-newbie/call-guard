@@ -145,7 +145,7 @@ class SubscriptionSync(
                 val response = http.execute(
                     HttpRequest(
                         url = subscription.url,
-                        headers = mapOf("User-Agent" to "CallGuard/0.3.0", "Accept" to "text/plain"),
+                        headers = mapOf("User-Agent" to "CallGuard/0.4.0", "Accept" to "text/plain"),
                     ),
                     TIMEOUT_MS,
                 )
