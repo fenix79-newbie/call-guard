@@ -12,5 +12,7 @@
 # publishes entity names plus website and WhatsApp-group links, not telephone numbers.
 # BNM's own helpline is not a scam number and must not be added here.
 
+# [scam]
++60109612685 # scam
 # [telemarketer]
 +60389662066 # telemarketer
