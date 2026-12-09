@@ -8,6 +8,9 @@ import com.callguard.call.CallEndWatcher
 import com.callguard.screening.ContactsLookup
 import com.callguard.data.CachingPenipuGateway
 import com.callguard.data.FileBlocklistStore
+import com.callguard.data.FileFeedbackStore
+import com.callguard.data.MergedStore
+import com.callguard.data.SyncedNumbersStore
 import com.callguard.data.FileHistory
 import com.callguard.data.FileRecentCalls
 import com.callguard.data.CommunityClient
@@ -27,6 +30,13 @@ import com.callguard.domain.AppLanguage
 import com.callguard.domain.ClientHash
 import com.callguard.domain.CommunityPolicy
 import com.callguard.domain.CommunityReports
+import com.callguard.domain.FeedbackFlusher
+import com.callguard.domain.FlushOutcome
+import com.callguard.domain.MergedLog
+import com.callguard.domain.SubscriptionDedupe
+import com.callguard.domain.SyncHash
+import com.callguard.domain.SyncOutcome
+import com.callguard.domain.UploadPolicy
 import com.callguard.domain.GithubSyncCoordinator
 import com.callguard.domain.ScreeningPipeline
 import com.callguard.domain.UtcDates
@@ -91,6 +101,16 @@ class AppGraph(context: Context) {
     val subscriptions = SubscriptionSync(transport, remoteRules)
     val releases = ReleaseClient(http)
     val community = CommunityClient(transport)
+    val feedbackStore = FileFeedbackStore(File(appContext.filesDir, "feedback-queue.json"))
+    val syncedNumbers = SyncedNumbersStore(File(appContext.filesDir, "synced-numbers.txt"))
+    val merged = MergedStore(File(appContext.filesDir, "merged-into-subscriptions.json"))
+    val feedback = FeedbackFlusher(
+        store = feedbackStore,
+        transport = transport,
+        endpoint = { CommunityPolicy.endpoint(enabled = true, customUrl = settings.workerUrl()) },
+        clientHash = { ClientHash.of(settings.installId()) },
+        today = { UtcDates.day(System.currentTimeMillis()) },
+    )
     val callWatcher = CallEndWatcher(appContext)
     val notifications = com.callguard.call.PostCallNotifications(appContext)
 
@@ -103,7 +123,56 @@ class AppGraph(context: Context) {
             clientHash = ClientHash.of(settings.installId()),
             date = UtcDates.day(System.currentTimeMillis()),
         )
-        return community.post(url, reports)
+        val sent = community.post(url, reports)
+        syncedNumbers.addAll(reports.map { it.number })
+        return sent
+    }
+
+    /** Sends queued feedback as its own package. Notes only leave the queue once the Worker confirms them. */
+    fun flushFeedback(): FlushOutcome {
+        val outcome = feedback.flush()
+        if (outcome is FlushOutcome.Sent && outcome.count > 0) {
+            settings.setLastFeedbackSentAt(System.currentTimeMillis())
+        }
+        return outcome
+    }
+
+    /** Private GitHub sync. A clean result means every uploadable number is now on the server side. */
+    fun syncPrivate(): SyncOutcome {
+        val outcome = github.syncUp()
+        if (outcome is SyncOutcome.Uploaded || outcome is SyncOutcome.SkippedUnchanged) {
+            syncedNumbers.addAll(
+                UploadPolicy.forPrivateSync(blocklist.snapshot()) { ContactsLookup.isKnown(appContext, it) }
+                    .map { it.number },
+            )
+        }
+        return outcome
+    }
+
+    /**
+     * Drops local numbers that an enabled subscription already contains, but only ones that were
+     * already uploaded. They go to a restorable log. Returns how many moved.
+     */
+    fun mergeIntoSubscriptions(): Int {
+        if (!settings.remoteRulesEnabled()) return 0
+        val subscriptionNumbers = remoteRules.compiled().remoteNumbers
+        if (subscriptionNumbers.isEmpty()) return 0
+        val inContacts = { number: String -> ContactsLookup.isKnown(appContext, number) }
+        val entries = blocklist.snapshot()
+        val uploadable = UploadPolicy.forPrivateSync(entries, inContacts)
+        val wasClean = !SyncHash.isDirty(uploadable, blocklist.lastSyncedHash())
+        val synced = syncedNumbers.all() + if (wasClean) uploadable.map { it.number } else emptyList<String>()
+        val pinned = merged.read().pinned
+        val removable = SubscriptionDedupe.removable(entries, subscriptionNumbers, synced, pinned, inContacts)
+        if (removable.isEmpty()) return 0
+        val gone = removable.map { it.number }.toSet()
+        val remaining = entries.filterNot { it.number in gone }
+        merged.update { MergedLog.add(it, removable, System.currentTimeMillis()) }
+        blocklist.replace(
+            remaining,
+            SubscriptionDedupe.hashAfterRemoval(wasClean, remaining, blocklist.lastSyncedHash(), inContacts),
+        )
+        return removable.size
     }
 
     fun applyLanguage(language: AppLanguage) {

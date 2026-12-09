@@ -11,6 +11,7 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.callguard.CallGuardApp
+import com.callguard.domain.FlushOutcome
 import com.callguard.domain.SyncOutcome
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -20,9 +21,10 @@ class GithubSyncWorker(context: Context, params: WorkerParameters) : CoroutineWo
     override suspend fun doWork(): Result {
         val graph = (applicationContext as CallGuardApp).graph
         val outcome = withContext(Dispatchers.IO) {
-            val sync = graph.github.syncUp()
+            val sync = graph.syncPrivate()
             graph.settings.recordSync(sync)
             runCatching { graph.pushCommunityReports() }
+            runCatching { graph.mergeIntoSubscriptions() }
             sync
         }
         return when (outcome) {
@@ -35,7 +37,9 @@ class GithubSyncWorker(context: Context, params: WorkerParameters) : CoroutineWo
 class SubscriptionSyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
         try {
-            (applicationContext as CallGuardApp).graph.subscriptions.refresh()
+            val graph = (applicationContext as CallGuardApp).graph
+            graph.subscriptions.refresh()
+            runCatching { graph.mergeIntoSubscriptions() }
             Result.success()
         } catch (_: Exception) {
             Result.retry()
@@ -43,7 +47,19 @@ class SubscriptionSyncWorker(context: Context, params: WorkerParameters) : Corou
     }
 }
 
+/** Sends queued anonymous feedback. Its own schedule and its own request, separate from rule reports. */
+class FeedbackSyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
+    override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
+        val graph = (applicationContext as CallGuardApp).graph
+        when (val outcome = graph.flushFeedback()) {
+            is FlushOutcome.Failed -> if (outcome.code == "network" || outcome.code.startsWith("http 5")) Result.retry() else Result.success()
+            else -> Result.success()
+        }
+    }
+}
+
 object WorkScheduler {
+    private const val FEEDBACK = "callguard-feedback-sync"
     private const val GITHUB = "callguard-github-sync"
     private const val SUBSCRIPTIONS = "callguard-subscription-sync"
 
@@ -56,6 +72,10 @@ object WorkScheduler {
             .build()
         val manager = WorkManager.getInstance(context)
         manager.enqueueUniquePeriodicWork(GITHUB, ExistingPeriodicWorkPolicy.UPDATE, github)
+        val feedback = PeriodicWorkRequestBuilder<FeedbackSyncWorker>(12, TimeUnit.HOURS)
+            .setConstraints(constraints)
+            .build()
+        manager.enqueueUniquePeriodicWork(FEEDBACK, ExistingPeriodicWorkPolicy.KEEP, feedback)
         val settings = (context.applicationContext as CallGuardApp).graph.settings
         if (!settings.autoUpdateRules()) {
             manager.cancelUniqueWork(SUBSCRIPTIONS)

@@ -31,6 +31,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -45,7 +46,7 @@ import com.callguard.domain.AppLanguage
 import com.callguard.domain.BlockMode
 import com.callguard.domain.DecisionAction
 
-private enum class SettingsPage { Menu, General, Penipu, Simulator, Developer, About }
+private enum class SettingsPage { Menu, General, Penipu, Simulator, Developer, Feedback, About }
 
 @Composable
 fun SettingsHost(state: UiState, vm: AppViewModel) {
@@ -55,6 +56,7 @@ fun SettingsHost(state: UiState, vm: AppViewModel) {
         SettingsPage.Penipu.name -> PenipuScreen(state, vm) { page = SettingsPage.Menu.name }
         SettingsPage.Simulator.name -> SimulatorScreen(state, vm) { page = SettingsPage.Menu.name }
         SettingsPage.Developer.name -> DeveloperScreen(state, vm) { page = SettingsPage.Menu.name }
+        SettingsPage.Feedback.name -> FeedbackScreen(state, vm) { page = SettingsPage.Menu.name }
         SettingsPage.About.name -> AboutScreen(state, vm) { page = SettingsPage.Menu.name }
         else -> SettingsMenu { page = it.name }
     }
@@ -110,12 +112,11 @@ private fun SettingsMenu(open: (SettingsPage) -> Unit) {
             )
         }
         item {
-            val context = LocalContext.current
             NavRow(
                 icon = Icons.Filled.Feedback,
                 title = stringResource(R.string.settings_feedback),
                 subtitle = stringResource(R.string.settings_feedback_sub),
-                onClick = { ExternalLinks.openFeedback(context) },
+                onClick = { open(SettingsPage.Feedback) },
             )
         }
         item {
@@ -320,6 +321,19 @@ private fun AboutScreen(state: UiState, vm: AppViewModel, onBack: () -> Unit) {
                 subtitle = stringResource(R.string.about_auto_sub),
                 checked = state.autoCheckUpdates,
                 onCheckedChange = vm::setAutoCheckUpdates,
+            )
+            ToggleRow(
+                title = stringResource(R.string.about_beta),
+                subtitle = stringResource(R.string.about_beta_sub),
+                checked = state.includeBeta,
+                onCheckedChange = vm::setIncludeBeta,
+            )
+            val signer = remember { UpdateInstaller.installedFingerprint(context) }
+            Text(
+                if (signer != null) stringResource(R.string.about_signer, signer) else stringResource(R.string.about_signer_none),
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Button(
                 onClick = vm::checkForUpdate,

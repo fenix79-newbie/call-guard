@@ -17,6 +17,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Delete
@@ -110,7 +112,26 @@ fun CallGuardScaffold(state: UiState, vm: AppViewModel) {
             AlertDialog(
                 onDismissRequest = vm::dismissUpdate,
                 title = { Text(stringResource(R.string.update_title, offer.tag)) },
-                text = { Text(offer.notes.ifBlank { stringResource(R.string.update_notes_empty) }) },
+                text = {
+                    Column(
+                        modifier = Modifier.verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Text(offer.notes.ifBlank { stringResource(R.string.update_notes_empty) })
+                        if (offer.sizeBytes > 0L) {
+                            Text(
+                                stringResource(R.string.update_size, String.format(Locale.US, "%.1f", offer.sizeBytes / 1048576.0)),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Text(
+                            stringResource(R.string.update_play_protect),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                },
                 confirmButton = {
                     Button(onClick = vm::downloadUpdate, enabled = !state.busy) {
                         Text(stringResource(R.string.update_download))
@@ -157,6 +178,24 @@ private fun BannerCard(state: UiState, vm: AppViewModel) {
         BannerKind.COMMUNITY -> stringResource(R.string.banner_community, banner.arg)
         BannerKind.UP_TO_DATE -> stringResource(R.string.banner_up_to_date)
         BannerKind.NO_UPDATE -> stringResource(R.string.banner_no_update)
+        BannerKind.UPDATE_PERMISSION -> stringResource(R.string.banner_update_permission)
+        BannerKind.UPDATE_REFUSED -> stringResource(R.string.banner_update_refused, banner.detail)
+        BannerKind.INSTALL_FAILED -> stringResource(R.string.banner_install_failed, banner.detail)
+        BannerKind.FEEDBACK_QUEUED -> if (banner.arg == 1) {
+            stringResource(R.string.banner_feedback_queued_ready)
+        } else {
+            stringResource(R.string.banner_feedback_queued_local)
+        }
+        BannerKind.FEEDBACK_SHORT -> stringResource(R.string.banner_feedback_short, banner.arg)
+        BannerKind.FEEDBACK_FULL -> stringResource(R.string.banner_feedback_full, banner.arg)
+        BannerKind.FEEDBACK_DUP -> stringResource(R.string.banner_feedback_dup)
+        BannerKind.FEEDBACK_EMPTY -> stringResource(R.string.banner_feedback_empty)
+        BannerKind.FEEDBACK_SENT -> stringResource(R.string.banner_feedback_sent, banner.arg, banner.extra)
+        BannerKind.FEEDBACK_NOT_READY -> stringResource(R.string.banner_feedback_not_ready)
+        BannerKind.FEEDBACK_RATE -> stringResource(R.string.banner_feedback_rate, banner.arg)
+        BannerKind.FEEDBACK_FAILED -> stringResource(R.string.banner_feedback_failed, banner.detail)
+        BannerKind.MERGED -> stringResource(R.string.banner_merged, banner.arg)
+        BannerKind.RESTORED -> stringResource(R.string.banner_restored)
     }
     Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
         Row(Modifier.padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -263,6 +302,35 @@ fun RulesScreen(state: UiState, vm: AppViewModel) {
                     }
                     IconButton(onClick = { vm.removeNumber(entry.number) }) {
                         Icon(Icons.Filled.Delete, contentDescription = stringResource(R.string.delete))
+                    }
+                }
+            }
+        }
+        if (state.mergedRecords.isNotEmpty()) {
+            item {
+                Text(
+                    stringResource(R.string.merged_title, state.mergedRecords.size),
+                    style = MaterialTheme.typography.titleMedium,
+                )
+                Text(
+                    stringResource(R.string.merged_help),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            items(state.mergedRecords, key = { "m-${it.entry.number}" }) { record ->
+                Card(Modifier.fillMaxWidth()) {
+                    Row(Modifier.padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
+                            Text(record.entry.number, style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                "${categoryLabel(record.entry.category)} · ${record.entry.note}",
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                        }
+                        TextButton(onClick = { vm.restoreMerged(record.entry.number) }) {
+                            Text(stringResource(R.string.merged_restore))
+                        }
                     }
                 }
             }

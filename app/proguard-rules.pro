@@ -7,6 +7,8 @@
 -keep class com.callguard.work.BootReceiver { *; }
 -keep class com.callguard.work.GithubSyncWorker { *; }
 -keep class com.callguard.work.SubscriptionSyncWorker { *; }
+-keep class com.callguard.work.FeedbackSyncWorker { *; }
+-keep class com.callguard.ui.InstallResultReceiver { *; }
 
 -keep class * extends androidx.work.ListenableWorker { *; }
 -keepclassmembers class * extends androidx.work.ListenableWorker { <init>(android.content.Context,androidx.work.WorkerParameters); }

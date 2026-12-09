@@ -1,63 +1,71 @@
 package com.callguard.data
 
 import com.callguard.domain.CommunityReport
-import com.callguard.domain.GithubRelease
+import com.callguard.domain.ReleaseFeed
+import com.callguard.domain.ReleaseInfo
+import com.callguard.domain.UpdateSource
+import com.callguard.domain.UpdateUrls
 import com.callguard.domain.HttpRequest
 import com.callguard.domain.HttpTransport
 import com.callguard.domain.JsonMini
-import com.callguard.domain.ReleaseJson
 import com.callguard.domain.RuleUrls
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
-import java.net.URI
+import java.security.MessageDigest
 
 class ReleaseClient(private val client: OkHttpClient) {
-    fun latest(owner: String, repo: String, token: String): GithubRelease? {
+    /** Anonymous read of this repository's public releases. No token is ever sent. */
+    fun list(): List<ReleaseInfo> {
         val request = Request.Builder()
-            .url("https://api.github.com/repos/$owner/$repo/releases/latest")
+            .url("https://api.github.com/repos/${UpdateSource.OWNER}/${UpdateSource.REPO}/releases?per_page=15")
             .header("Accept", "application/vnd.github+json")
             .header("X-GitHub-Api-Version", "2022-11-28")
             .header("User-Agent", "CallGuard")
-            .apply {
-                if (token.isNotBlank()) header("Authorization", "Bearer $token")
-            }
             .get()
             .build()
         client.newCall(request).execute().use { response ->
-            if (response.code == 404) return null
-            val body = response.body?.string().orEmpty()
-            if (!response.isSuccessful) return null
-            return ReleaseJson.parse(body)
+            if (!response.isSuccessful) error("http ${response.code}")
+            return ReleaseFeed.parse(response.body?.string().orEmpty())
         }
     }
 
     /**
-     * Downloads an APK. The GitHub token is attached only while the host is
-     * api.github.com. Redirects to a signed asset host go out without it.
+     * Downloads an APK to [dest] and returns its SHA-256. Every hop must be https on a GitHub host,
+     * and the file may not exceed [UpdateSource.MAX_APK_BYTES]. No credentials are attached.
      */
-    fun download(url: String, token: String, dest: File) {
+    fun download(url: String, dest: File): String {
         val bare = client.newBuilder().followRedirects(false).followSslRedirects(false).build()
         var current = url
-        repeat(5) {
-            val host = runCatching { URI(current).host }.getOrNull().orEmpty()
-            val builder = Request.Builder().url(current).header("User-Agent", "CallGuard")
-            if (token.isNotBlank() && host.equals("api.github.com", ignoreCase = true)) {
-                builder.header("Authorization", "Bearer $token")
-                builder.header("Accept", "application/octet-stream")
-            }
-            bare.newCall(builder.build()).execute().use { response ->
+        repeat(6) {
+            if (!UpdateUrls.isTrusted(current)) error("untrusted")
+            val request = Request.Builder().url(current).header("User-Agent", "CallGuard").get().build()
+            bare.newCall(request).execute().use { response ->
                 if (response.code in 300..399) {
                     val next = response.header("Location") ?: error("redirect")
                     current = response.request.url.resolve(next)?.toString() ?: error("redirect")
                     return@use
                 }
                 if (!response.isSuccessful) error("http ${response.code}")
+                val body = response.body ?: error("empty")
+                if (body.contentLength() > UpdateSource.MAX_APK_BYTES) error("too_large")
                 dest.parentFile?.mkdirs()
-                dest.outputStream().use { out ->
-                    response.body?.byteStream()?.copyTo(out) ?: error("empty")
+                val digest = MessageDigest.getInstance("SHA-256")
+                var total = 0L
+                body.byteStream().use { input ->
+                    dest.outputStream().use { out ->
+                        val buffer = ByteArray(64 * 1024)
+                        while (true) {
+                            val read = input.read(buffer)
+                            if (read < 0) break
+                            total += read
+                            if (total > UpdateSource.MAX_APK_BYTES) error("too_large")
+                            digest.update(buffer, 0, read)
+                            out.write(buffer, 0, read)
+                        }
+                    }
                 }
-                return
+                return digest.digest().joinToString("") { "%02x".format(it) }
             }
         }
         error("redirect")

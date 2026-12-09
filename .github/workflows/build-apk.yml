@@ -25,6 +25,9 @@ jobs:
         with:
           packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
 
+      - name: Worker tests
+        run: cd cloudflare-worker && node --test
+
       - name: Unit tests and debug APK
         run: chmod +x ./gradlew && ./gradlew testDebugUnitTest assembleDebug --stacktrace
 
