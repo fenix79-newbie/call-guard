@@ -18,6 +18,12 @@ internal object ExternalLinks {
         }
     }
 
+    /** Opens a pre-filled GitHub issue form. Used for notes the anonymous channel has not sent. */
+    fun openIssueDraft(context: Context, title: String, body: String) {
+        val url = ISSUES + "?title=" + Uri.encode(title) + "&body=" + Uri.encode(body)
+        runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
+    }
+
     fun openSemakMule(context: Context, number: String) {
         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
         clipboard.setPrimaryClip(ClipData.newPlainText("phone", number))

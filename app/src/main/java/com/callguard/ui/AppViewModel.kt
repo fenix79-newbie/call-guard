@@ -11,6 +11,19 @@ import androidx.lifecycle.viewModelScope
 import com.callguard.BuildConfig
 import com.callguard.CallGuardApp
 import com.callguard.domain.ActiveRules
+import com.callguard.domain.AddResult
+import com.callguard.domain.ApkVerdict
+import com.callguard.domain.CallLogScan
+import com.callguard.domain.DigestCheck
+import com.callguard.domain.FeedbackItem
+import com.callguard.domain.FeedbackKind
+import com.callguard.domain.FeedbackQueue
+import com.callguard.domain.FeedbackRules
+import com.callguard.domain.FlushOutcome
+import com.callguard.domain.MergedLog
+import com.callguard.domain.MergedRecord
+import com.callguard.domain.RecentCaller
+import com.callguard.domain.UpdatePolicy
 import com.callguard.domain.AppLanguage
 import com.callguard.domain.BuiltinFilters
 import com.callguard.domain.CommunityPolicy
@@ -30,7 +43,7 @@ import com.callguard.domain.Sources
 import com.callguard.domain.SyncHash
 import com.callguard.domain.SyncOutcome
 import com.callguard.domain.UploadPolicy
-import com.callguard.domain.isNewerRelease
+import com.callguard.data.CallLogReader
 import com.callguard.screening.ContactsLookup
 import com.callguard.work.WorkScheduler
 import kotlinx.coroutines.Dispatchers
@@ -39,6 +52,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.util.UUID
 
 enum class BannerKind {
     SKIPPED,
@@ -58,6 +72,20 @@ enum class BannerKind {
     COMMUNITY,
     UP_TO_DATE,
     NO_UPDATE,
+    UPDATE_PERMISSION,
+    UPDATE_REFUSED,
+    INSTALL_FAILED,
+    FEEDBACK_QUEUED,
+    FEEDBACK_SHORT,
+    FEEDBACK_FULL,
+    FEEDBACK_DUP,
+    FEEDBACK_EMPTY,
+    FEEDBACK_SENT,
+    FEEDBACK_NOT_READY,
+    FEEDBACK_RATE,
+    FEEDBACK_FAILED,
+    MERGED,
+    RESTORED,
 }
 
 data class Banner(val kind: BannerKind, val arg: Int = 0, val extra: Int = 0, val detail: String = "")
@@ -67,6 +95,8 @@ data class UpdateOffer(
     val notes: String,
     val apkName: String,
     val url: String,
+    val digest: String? = null,
+    val sizeBytes: Long = 0L,
 )
 
 private data class UpdateFetch(val banner: Banner?, val offer: UpdateOffer?)
@@ -119,6 +149,13 @@ data class UiState(
     val communityContribution: Boolean = false,
     val communityEndpointReady: Boolean = false,
     val autoCheckUpdates: Boolean = true,
+    val includeBeta: Boolean = false,
+    val feedback: List<FeedbackItem> = emptyList(),
+    val feedbackEndpointReady: Boolean = false,
+    val lastFeedbackSentAt: Long = 0L,
+    val callLogGranted: Boolean = false,
+    val recentCallers: List<RecentCaller> = emptyList(),
+    val mergedRecords: List<MergedRecord> = emptyList(),
     val blockedTotal: Int = 0,
     val activeRuleCount: Int = 0,
     val blockedRecent: Int = 0,
@@ -141,6 +178,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun onResume() {
+        graph.settings.takeInstallError()?.let { banner(Banner(BannerKind.INSTALL_FAILED, detail = it)) }
         refresh()
         maybeCheckForUpdate()
     }
@@ -205,6 +243,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 customUrl = graph.settings.workerUrl(),
             ) != null,
             autoCheckUpdates = graph.settings.autoCheckUpdates(),
+            includeBeta = graph.settings.includePrerelease(),
+            feedback = graph.feedbackStore.list().sortedByDescending { it.createdAt },
+            feedbackEndpointReady = CommunityPolicy.endpoint(
+                enabled = true,
+                customUrl = graph.settings.workerUrl(),
+            ) != null,
+            lastFeedbackSentAt = graph.settings.lastFeedbackSentAt(),
+            callLogGranted = CallLogReader.granted(getApplication()),
+            recentCallers = previous.recentCallers,
+            mergedRecords = graph.merged.read().records.sortedByDescending { it.mergedAt },
             blockedTotal = history.count { it.action == DecisionAction.BLOCK },
             activeRuleCount = ActiveRules.count(
                 localNumbers = entries.size,
@@ -243,6 +291,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun setCommunityContribution(enabled: Boolean) = update { graph.settings.setCommunityContribution(enabled) }
     fun setAutoCheckUpdates(enabled: Boolean) = update { graph.settings.setAutoCheckUpdates(enabled) }
+    fun setIncludeBeta(enabled: Boolean) = update { graph.settings.setIncludePrerelease(enabled) }
     fun setRepeated(enabled: Boolean) = update { graph.settings.setRepeatedBypass(enabled) }
     fun setPostCall(enabled: Boolean) = update { graph.settings.setPostCallPrompt(enabled) }
     fun setContactsWhitelist(enabled: Boolean) = update { graph.settings.setContactsWhitelist(enabled) }
@@ -395,7 +444,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun refreshSubscription(url: String) = launchIo {
         val (count, errors) = graph.subscriptions.refresh(url)
-        Banner(BannerKind.SUBS, arg = count, extra = errors)
+        val moved = runCatching { graph.mergeIntoSubscriptions() }.getOrDefault(0)
+        if (moved > 0) Banner(BannerKind.MERGED, moved) else Banner(BannerKind.SUBS, arg = count, extra = errors)
     }
 
     fun refreshSubscriptions() = refreshSubscriptions(announce = true)
@@ -424,9 +474,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun syncUp(owner: String, repo: String, branch: String, path: String) = launchIo {
         graph.settings.saveGithub(owner, repo, branch, path)
-        val outcome = graph.github.syncUp()
+        val outcome = graph.syncPrivate()
         graph.settings.recordSync(outcome)
         val sent = runCatching { graph.pushCommunityReports() }.getOrDefault(0)
+        runCatching { graph.mergeIntoSubscriptions() }
         if (sent > 0 && (outcome is SyncOutcome.SkippedUnchanged || outcome is SyncOutcome.Pulled)) {
             Banner(BannerKind.COMMUNITY, sent)
         } else {
@@ -438,6 +489,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         graph.settings.saveGithub(owner, repo, branch, path)
         val outcome = graph.github.pull()
         graph.settings.recordSync(outcome)
+        runCatching { graph.mergeIntoSubscriptions() }
         bannerFor(outcome)
     }
 
@@ -453,27 +505,115 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun downloadUpdate() {
         val offer = _state.value.updateOffer ?: return
+        val app = getApplication<Application>()
+        if (!UpdateInstaller.canInstall(app)) {
+            UpdateInstaller.openInstallSettings(app)
+            banner(Banner(BannerKind.UPDATE_PERMISSION))
+            return
+        }
         viewModelScope.launch {
             _state.value = _state.value.copy(busy = true)
-            val installed = try {
-                val file = withContext(Dispatchers.IO) {
-                    val safe = offer.apkName.substringAfterLast('/').ifBlank { "CallGuard-update.apk" }
-                        .replace(Regex("[^A-Za-z0-9._-]"), "_")
-                    val dest = File(getApplication<Application>().cacheDir, "updates/$safe")
-                    graph.releases.download(offer.url, graph.secrets.githubToken().orEmpty(), dest)
-                    dest
+            val failure: Banner? = try {
+                withContext(Dispatchers.IO) {
+                    val dir = File(app.cacheDir, "updates")
+                    dir.listFiles()?.forEach { it.delete() }
+                    val dest = File(dir, "CallGuard-update.apk")
+                    val sha = graph.releases.download(offer.url, dest)
+                    if (!DigestCheck.matches(offer.digest, sha)) {
+                        dest.delete()
+                        return@withContext Banner(BannerKind.UPDATE_REFUSED, detail = "digest")
+                    }
+                    val verdict = UpdateInstaller.verify(app, dest)
+                    if (verdict != ApkVerdict.OK) {
+                        dest.delete()
+                        return@withContext Banner(BannerKind.UPDATE_REFUSED, detail = verdict.name)
+                    }
+                    UpdateInstaller.install(app, dest)
+                    null
                 }
-                UpdateInstaller.install(getApplication(), file)
-                true
             } catch (_: Exception) {
-                false
+                Banner(BannerKind.NETWORK)
             }
             _state.value = _state.value.copy(
                 busy = false,
-                banner = if (installed) null else Banner(BannerKind.NETWORK),
+                banner = failure,
+                updateOffer = if (failure == null) null else _state.value.updateOffer,
             )
             refresh()
         }
+    }
+
+    fun submitFeedback(kind: FeedbackKind, raw: String): Boolean {
+        val message = FeedbackRules.clean(raw)
+        val item = FeedbackItem(
+            id = UUID.randomUUID().toString(),
+            kind = kind,
+            message = message,
+            appVersion = BuildConfig.VERSION_NAME,
+            createdAt = System.currentTimeMillis(),
+        )
+        var result = AddResult.ADDED
+        graph.feedbackStore.update { queue ->
+            val (next, added) = FeedbackQueue.add(queue, item)
+            result = added
+            next
+        }
+        banner(
+            when (result) {
+                AddResult.ADDED -> Banner(
+                    BannerKind.FEEDBACK_QUEUED,
+                    arg = if (_state.value.feedbackEndpointReady) 1 else 0,
+                )
+                AddResult.TOO_SHORT -> Banner(BannerKind.FEEDBACK_SHORT, arg = FeedbackRules.MIN_MESSAGE)
+                AddResult.QUEUE_FULL -> Banner(BannerKind.FEEDBACK_FULL, arg = FeedbackRules.MAX_QUEUE)
+                AddResult.DUPLICATE -> Banner(BannerKind.FEEDBACK_DUP)
+            },
+        )
+        refresh()
+        return result == AddResult.ADDED
+    }
+
+    fun deleteFeedback(id: String) {
+        graph.feedbackStore.update { FeedbackQueue.remove(it, id) }
+        refresh()
+    }
+
+    fun sendFeedbackNow() = launchIo {
+        when (val outcome = graph.flushFeedback()) {
+            FlushOutcome.NothingToSend -> Banner(BannerKind.FEEDBACK_EMPTY)
+            FlushOutcome.NotConfigured -> Banner(BannerKind.FEEDBACK_NOT_READY)
+            is FlushOutcome.Sent -> Banner(BannerKind.FEEDBACK_SENT, arg = outcome.count, extra = outcome.remaining)
+            is FlushOutcome.RateLimited -> Banner(BannerKind.FEEDBACK_RATE, arg = outcome.sent)
+            is FlushOutcome.Failed -> Banner(BannerKind.FEEDBACK_FAILED, detail = outcome.code)
+        }
+    }
+
+    fun loadRecentCallers() {
+        val app = getApplication<Application>()
+        viewModelScope.launch {
+            val callers = withContext(Dispatchers.IO) {
+                val rows = CallLogReader.read(app, System.currentTimeMillis())
+                CallLogScan.recentUnknown(rows, isKnown = { ContactsLookup.isKnown(app, it) })
+            }
+            _state.value = _state.value.copy(recentCallers = callers)
+            refresh()
+        }
+    }
+
+    fun blockCaller(number: String) {
+        addNumber(number, "other", "")
+    }
+
+    fun restoreMerged(number: String) {
+        var restored: BlocklistEntry? = null
+        graph.merged.update { current ->
+            val (next, entry) = MergedLog.restore(current, number)
+            restored = entry
+            next
+        }
+        restored?.let { graph.blocklist.upsert(it) }
+        banner(Banner(BannerKind.RESTORED))
+        refresh()
     }
 
     fun simulate(raw: String) {
@@ -514,7 +654,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private fun refreshSubscriptions(announce: Boolean) = launchIo(announce) {
         val (count, errors) = graph.subscriptions.refresh()
         val sent = if (announce) runCatching { graph.pushCommunityReports() }.getOrDefault(0) else 0
-        if (sent > 0) Banner(BannerKind.COMMUNITY, sent) else Banner(BannerKind.SUBS, arg = count, extra = errors)
+        val moved = runCatching { graph.mergeIntoSubscriptions() }.getOrDefault(0)
+        when {
+            moved > 0 -> Banner(BannerKind.MERGED, moved)
+            sent > 0 -> Banner(BannerKind.COMMUNITY, sent)
+            else -> Banner(BannerKind.SUBS, arg = count, extra = errors)
+        }
     }
 
     private fun checkForUpdate(manual: Boolean) {
@@ -534,22 +679,25 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun fetchUpdate(manual: Boolean): UpdateFetch {
         graph.settings.setLastUpdateCheckAt(System.currentTimeMillis())
-        val token = graph.secrets.githubToken().orEmpty()
-        val github = graph.settings.githubConfig(token)
-        val release = graph.releases.latest(github.owner, github.repo, token)
-        if (release == null) {
+        val releases = graph.releases.list()
+        if (releases.isEmpty()) {
             return UpdateFetch(if (manual) Banner(BannerKind.NO_UPDATE) else null, null)
         }
-        if (!isNewerRelease(release.tag, BuildConfig.VERSION_NAME)) {
+        val release = UpdatePolicy.pick(releases, BuildConfig.VERSION_NAME, graph.settings.includePrerelease())
+        if (release == null) {
             return UpdateFetch(if (manual) Banner(BannerKind.UP_TO_DATE) else null, null)
         }
-        val url = if (token.isNotBlank()) {
-            release.assetApiUrl ?: release.browserUrl
-        } else {
-            release.browserUrl ?: release.assetApiUrl
-        }
-        if (url == null) return UpdateFetch(if (manual) Banner(BannerKind.NO_UPDATE) else null, null)
-        return UpdateFetch(null, UpdateOffer(release.tag, release.notes, release.apkName, url))
+        return UpdateFetch(
+            null,
+            UpdateOffer(
+                tag = release.tag,
+                notes = release.notes,
+                apkName = release.apkName,
+                url = release.apkUrl,
+                digest = release.digest,
+                sizeBytes = release.sizeBytes,
+            ),
+        )
     }
 
     private fun launchIo(announce: Boolean = true, block: suspend () -> Banner) {

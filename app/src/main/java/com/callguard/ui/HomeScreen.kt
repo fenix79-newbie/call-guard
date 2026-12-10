@@ -1,5 +1,6 @@
 package com.callguard.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
@@ -20,6 +21,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -29,6 +31,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -42,6 +48,17 @@ import com.callguard.domain.DecisionAction
 
 @Composable
 fun HomeScreen(state: UiState, vm: AppViewModel) {
+    var lookup by rememberSaveable { mutableStateOf(false) }
+    BackHandler(enabled = lookup) { lookup = false }
+    if (lookup) {
+        LookupScreen(state, vm) { lookup = false }
+    } else {
+        HomeMain(state, vm) { lookup = true }
+    }
+}
+
+@Composable
+private fun HomeMain(state: UiState, vm: AppViewModel, onLookup: () -> Unit) {
     val context = LocalContext.current
     val blocked = if (isSystemInDarkTheme()) Color(0xFFFF8A65) else Color(0xFFE4572E)
     val rules = if (isSystemInDarkTheme()) GuardGreen else Color(0xFF0E8F5B)
@@ -63,6 +80,12 @@ fun HomeScreen(state: UiState, vm: AppViewModel) {
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.SemiBold,
             )
+            IconButton(onClick = onLookup) {
+                Icon(
+                    Icons.Filled.Search,
+                    contentDescription = stringResource(R.string.home_lookup),
+                )
+            }
             IconButton(onClick = vm::refreshSubscriptions, enabled = !state.busy) {
                 Icon(
                     Icons.Filled.Refresh,

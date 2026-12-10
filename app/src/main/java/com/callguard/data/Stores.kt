@@ -165,6 +165,23 @@ class SettingsStore(private val prefs: SharedPreferences) {
 
     fun setLastUpdateCheckAt(millis: Long) = prefs.edit().putLong(KEY_UPDATE_AT, millis).apply()
 
+    fun includePrerelease(): Boolean = prefs.getBoolean(KEY_BETA, false)
+
+    fun setIncludePrerelease(value: Boolean) = prefs.edit().putBoolean(KEY_BETA, value).apply()
+
+    fun lastFeedbackSentAt(): Long = prefs.getLong(KEY_FEEDBACK_AT, 0L)
+
+    fun setLastFeedbackSentAt(millis: Long) = prefs.edit().putLong(KEY_FEEDBACK_AT, millis).apply()
+
+    /** The installer service writes a failure here. The UI shows it once the app is back in front. */
+    fun recordInstallError(text: String) = prefs.edit().putString(KEY_INSTALL_ERROR, text.take(120)).apply()
+
+    fun takeInstallError(): String? {
+        val value = prefs.getString(KEY_INSTALL_ERROR, null) ?: return null
+        prefs.edit().remove(KEY_INSTALL_ERROR).apply()
+        return value
+    }
+
     private fun githubPath(): String {
         val stored = prefs.getString(KEY_PATH, null)?.ifBlank { null }
         if (stored == null || stored == LEGACY_PATH) return "rules/blocklist.txt"
@@ -209,6 +226,9 @@ class SettingsStore(private val prefs: SharedPreferences) {
         private const val KEY_WORKER = "worker_url"
         private const val KEY_INSTALL = "install_id"
         private const val KEY_UPDATE_AT = "update_check_at"
+        private const val KEY_BETA = "include_prerelease"
+        private const val KEY_FEEDBACK_AT = "feedback_sent_at"
+        private const val KEY_INSTALL_ERROR = "install_error"
         private const val LEGACY_PATH = "rules/my-blocklist.csv"
     }
 }

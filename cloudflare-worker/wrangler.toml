@@ -2,6 +2,10 @@ name = "callguard-reports"
 main = "worker.js"
 compatibility_date = "2024-12-01"
 
+# Feedback issues are filed here. Set the GITHUB_TOKEN secret with: npx wrangler secret put GITHUB_TOKEN
+[vars]
+GITHUB_REPO = "fenix79-newbie/call-guard"
+
 # Create the namespace with `wrangler kv namespace create REPORTS` and paste the id here.
 [[kv_namespaces]]
 binding = "REPORTS"
