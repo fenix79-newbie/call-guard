@@ -110,9 +110,10 @@ CI：`.github/workflows/build-apk.yml`（push 到 `main`、pull_request、workfl
 - **反馈 Worker 尚未部署（可选待办）**：`cloudflare-worker/wrangler.toml` 里 KV id 仍是占位符 `replace-with-kv-namespace-id`。部署步骤见 `cloudflare-worker/README.md`：创建 KV namespace `REPORTS`，`wrangler secret put GITHUB_TOKEN`（fine-grained，仅本仓库 Issues 读写），`wrangler deploy`，再把 Worker URL 填到应用「规则 → 同步与社区贡献 → 高级」。部署前反馈只留在本机，可手动在 GitHub 提交。
 - PenipuMY：指挥官 2026-12-10 放弃等待 API key（申请一直没有回复），后续开发不应依赖 PenipuMY；现有代码保留未改。
 - Malaysia Blocklist 目前只有 2 个号码；BNM 公开警示名单主要是公司名和链接，几乎没有电话号码（`rules/blocklist.txt` 内有说明）。
-- 历史提交中有两次「chore(blocklist): sync personal blocklist」由手机端同步写入公开仓库（`b57abcf` 2026-12-01、`027fa08` 2026-12-09），这正是 README 警告的情形；之后是否已在手机上关闭同步：未确认。
+- 历史提交 `b57abcf`（2026-12-01）和 `027fa08`（2026-12-09）「chore(blocklist): sync personal blocklist」：指挥官说明，这些号码是他自己手动查找后、有意手动同步上去的，属于预期用法，不是泄露。上面 README 的一般提醒（不要把个人同步长期指向公开仓库，以免未审核的个人黑名单被自动提交）仍然有效。
 - Issue #5（v0.5.0 待办）已于 2026-12-10 关闭，PR #10 已合并；指挥官实测 v0.5.0 没问题。
 - 订阅上限 200,000。
+- README 已更新（本 PR，2026-12-13）：`README.en.md` 仍写 Version 0.4.1、「仓库私有时 raw 链接返回 404」、`versionName` 0.4.1（versionCode 5），已改为 0.5.0（versionCode 6）并说明仓库已公开；中文 README 没有发现过时内容。
 
 ## 9. 版本历史
 
