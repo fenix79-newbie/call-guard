@@ -1,3 +1,7 @@
+# 存档说明
+
+本文件是交接报告的存档记录，所在 PR 保持 OPEN，**不合并**。README、LICENSE 等文档更新另开 PR（分支 z23/readme-update）。
+
 # CallGuard 交接报告
 
 快照时间：2026-12-12 23:10（MYT）。依据：`main` 分支代码、git log、GitHub Releases、PR 与 Issue、README、CI workflow，以及已发布 APK 的实际校验结果。查不到的写「未确认」。
@@ -113,7 +117,7 @@ CI：`.github/workflows/build-apk.yml`（push 到 `main`、pull_request、workfl
 - 历史提交 `b57abcf`（2026-12-01）和 `027fa08`（2026-12-09）「chore(blocklist): sync personal blocklist」：指挥官说明，这些号码是他自己手动查找后、有意手动同步上去的，属于预期用法，不是泄露。上面 README 的一般提醒（不要把个人同步长期指向公开仓库，以免未审核的个人黑名单被自动提交）仍然有效。
 - Issue #5（v0.5.0 待办）已于 2026-12-10 关闭，PR #10 已合并；指挥官实测 v0.5.0 没问题。
 - 订阅上限 200,000。
-- README 已更新（本 PR，2026-12-13）：`README.en.md` 仍写 Version 0.4.1、「仓库私有时 raw 链接返回 404」、`versionName` 0.4.1（versionCode 5），已改为 0.5.0（versionCode 6）并说明仓库已公开；中文 README 没有发现过时内容。
+- README 更新（2026-12-13，放在单独的 PR（分支 z23/readme-update）中，不在本存档 PR 内）：`README.en.md` 仍写 Version 0.4.1、「仓库私有时 raw 链接返回 404」、`versionName` 0.4.1（versionCode 5），已改为 0.5.0（versionCode 6）并说明仓库已公开；中文 README 没有发现过时内容。
 
 ## 9. 版本历史
 
