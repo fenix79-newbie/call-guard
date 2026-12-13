@@ -4,11 +4,11 @@
 
 SPDX-License-Identifier: GPL-3.0-only
 
-CallGuard (`my.fenix.callguard`) is a personal Android spam-call screen for Malaysia. It runs on the phone and keeps the blocklist on the device. Version 0.4.1 targets Android 10 and newer (`minSdk 29`) so it can hold `ROLE_CALL_SCREENING`.
+CallGuard (`my.fenix.callguard`) is a personal Android spam-call screen for Malaysia. It runs on the phone and keeps the blocklist on the device. Version 0.5.0 targets Android 10 and newer (`minSdk 29`) so it can hold `ROLE_CALL_SCREENING`.
 
 The application source is GPL-3.0-only. Copyright (C) 2026 fenix79-newbie. The Malaysia and US/Europe number lists are data and keep their own licenses; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). MIT (CallShield) and the Unlicense (Oros42/phone-blacklist) are compatible with GPL-3.0, so those lists can be bundled without being relicensed. CC-BY-NC-SA is not compatible and is not used.
 
-While this repository is private, `raw.githubusercontent.com` URLs for `rules/*.txt` return 404. They start working after the owner makes the repository public. Do not change visibility from a pull request.
+This repository is public, so the `raw.githubusercontent.com` URLs for `rules/*.txt` used by the built-in subscriptions work without a token. Do not change visibility from a pull request.
 
 The app does not ship a cloud account or analytics. Remote lists are whatever HTTPS URLs you subscribe to. PenipuMY is optional and only runs when you paste your own API key. A Cloudflare Worker is also optional: private GitHub sync works with no server.
 
@@ -170,7 +170,7 @@ The in-app switch is **简体中文** (default), **English**, or **跟随系统*
 - `compileSdk` / `targetSdk` 35, `minSdk` 29, JDK 17
 - `namespace` `com.callguard`
 - `applicationId` `my.fenix.callguard`
-- `versionName` `0.4.1` (`versionCode` 5)
+- `versionName` `0.5.0` (`versionCode` 6)
 
 Release builds enable R8 (`isMinifyEnabled` and `isShrinkResources`). Signing matches the train-alarm workflow: `signingConfigs.release` uses a PKCS12 keystore only when `ANDROID_KEYSTORE_PATH`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, and `ANDROID_KEY_PASSWORD` are all set. When these secrets exist, `.github/workflows/build-apk.yml` builds a signed release APK, checks it with `apksigner`, and reads `versionName` / `versionCode` from `app/build.gradle.kts`:
 
